@@ -26,7 +26,7 @@ jobs:
           echo "Android SDK root: $ANDROID_HOME"
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
-          { for i in $(seq 1 200); do printf 'y\\n'; done; } | "$SDKMANAGER" --licenses >/dev/null
+          { for i in $(seq 1 200); do printf 'y\n'; done; } | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" --install "platforms;android-37" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
       - name: Build installable signed ARM64 debug APK
         working-directory: native-android
