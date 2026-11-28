@@ -32,6 +32,14 @@ int main(int argc,char**argv)try{
  }
  p.film_profile="kodak_portra_400";
  auto nbase=render(prefix+"}}");
+ check(std::abs(spk::outputs::realpair::srgb_to_linear(.5)-.21404114048223255)<1e-12,"real-pair LUT is decoded into linear sRGB only once");
+ const auto calibrated=render(prefix+",\"noritsuPortra400Realpair\":true}}");
+ check(calibrated!=nbase,"real-pair Portra 400 calibration changes the rendered pixels");
+ check(calibrated==render(prefix+",\"noritsuPortra400Realpair\":true}}",true),"real-pair Portra 400 preview/export agree");
+ check(nbase==render(prefix+",\"noritsuPortra400Realpair\":false}}"),"real-pair flag defaults to off");
+ p.film_profile="kodak_gold_200";
+ check(render(prefix+"}}")==render(prefix+",\"noritsuPortra400Realpair\":true}}"),"real-pair calibration is gated to Portra 400");
+ p.film_profile="kodak_portra_400";
  check(nbase==render(prefix+",\"noritsuRed\":1.00001,\"noritsuSaturation\":0.99999}}"),"source epsilon bypass preserves exact baseline pixels");
  for(auto control:{",\"noritsuLow\":50",",\"noritsuMid\":150",",\"noritsuHigh\":50",",\"noritsuUo\":1",",\"noritsuUo\":2",",\"noritsuUo\":3",",\"noritsuGamma\":0.7",",\"noritsuSaturation\":0.5",",\"noritsuRed\":1.3",",\"noritsuGreen\":1.3",",\"noritsuBlue\":1.3"}) {
   const auto edit=prefix+control+"}}";check(nbase!=render(edit),("active source operator reaches engine: "+std::string(control)).c_str());

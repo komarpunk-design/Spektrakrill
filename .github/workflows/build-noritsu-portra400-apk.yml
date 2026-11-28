@@ -1,0 +1,52 @@
+name: Build Noritsu Portra 400 APK
+on:
+  push:
+    branches:
+      - feature/noritsu-portra400-realpair-calibration
+    paths:
+      - native-android/**
+      - .github/workflows/build-noritsu-portra400-apk.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android toolchain
+        run: |
+          echo "Android SDK root: $ANDROID_HOME"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER"
+          { for i in $(seq 1 200); do printf 'y\n'; done; } | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" --install "platforms;android-37.1" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Build installable signed ARM64 debug APK
+        working-directory: native-android
+        run: |
+          # API 37 is distributed as a minor platform (37.1), not android-37.
+          # Preserve compileSdk=37 and targetSdk=36.
+          sed -i '/compileSdk = 37/a\\    compileSdkMinor = 1' app/build.gradle.kts
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace --max-workers=3 -PlabAbis=arm64-v8a :app:assembleDebug
+      - name: Verify packaged APK and signature
+        run: |
+          APK=native-android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -tq "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK"
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spektrakrill-Noritsu-Portra400-ARM64-debug
+          path: native-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

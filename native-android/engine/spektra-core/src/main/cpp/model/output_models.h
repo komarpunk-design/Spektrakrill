@@ -8,6 +8,7 @@
 #include "model/color_output.h"
 #include "model/gamut_compression.h"
 #include "model/noritsu_tables.h"
+#include "model/noritsu_portra400_realpair.h"
 #include "model/noritsu_operators.h"
 #include "model/noritsu_advanced.h"
 #include "model/noritsu_job_input.h"
@@ -45,7 +46,7 @@ inline RGB finish(RGB rgb,double strength=1,bool chromatic=true,double floor=0){
  return {4.0767416621*ll-3.3077115913*mm+.2309699292*ss,-1.2684380046*ll+2.6097574011*mm-.3413193965*ss,-.0041960863*ll-.7034186147*mm+1.707614701*ss};
 }
 inline thread_local double* frame_context_capture=nullptr;
-struct Params {double frameScale=std::nan(""),frameShift=std::nan("");std::string mode="paper";bool automatic=true;double exposure=0,look=1;RGB keys={0,0,0};double contrast=1,black=0,white=1;noritsu::Controls noritsu;bool jobEnabled=false,local=false,sharp=false,hue=false,jobNormalize=false;std::shared_ptr<const noritsu::advanced::Job> job;};
+struct Params {double frameScale=std::nan(""),frameShift=std::nan("");std::string mode="paper";bool automatic=true;double exposure=0,look=1;RGB keys={0,0,0};double contrast=1,black=0,white=1;noritsu::Controls noritsu;bool jobEnabled=false,local=false,sharp=false,hue=false,jobNormalize=false,realpair=false;std::shared_ptr<const noritsu::advanced::Job> job;};
 inline Params read_params_uncached(const char* text){Params p;if(!text||!*text)return p;auto j=parse_lab_json(text);if(j->has("workflow")){auto route=j->at("workflow").as_string();if(route=="negative-clear"||route=="negative-print")return p;}if(!j->has("outputModel"))return p;auto& o=j->at("outputModel");if(!o.is_object())return p;
  if(o.has("mode")){auto s=o.at("mode").as_string();if(s!="paper"&&s!="negative"&&s!="digital"&&s!="auto-levels"&&s!="lab-scan"&&s!="noritsu-ls600"&&s!="nikon-scan")throw std::runtime_error("Unknown output model");p.mode=s;}
  auto num=[&](const char* key,double fallback,double low,double high){if(!o.has(key))return fallback;double v=o.at(key).as_number();if(!std::isfinite(v))throw std::runtime_error("Nonfinite output control");return clamp(v,low,high);};
@@ -57,7 +58,7 @@ inline Params read_params_uncached(const char* text){Params p;if(!text||!*text)r
  p.noritsu.gains={num("noritsuRed",1,.25,4),num("noritsuGreen",1,.25,4),num("noritsuBlue",1,.25,4)};
  auto flag=[&](const char* key){if(!o.has(key))return false;if(o.at(key).type!=json::Type::Bool)throw std::invalid_argument("Noritsu stage toggle must be Boolean");return o.at(key).boolean;};
  p.jobEnabled=flag("noritsuJobEnabled");p.local=flag("noritsuLocalContrast");p.sharp=flag("noritsuFilmSharp");p.hue=flag("noritsuHueSat");
- p.jobNormalize=flag("noritsuJobNormalize");
+ p.jobNormalize=flag("noritsuJobNormalize");p.realpair=flag("noritsuPortra400Realpair");
  if(j->has("noritsuJob")&&j->has("noritsuJobId"))throw std::invalid_argument("Noritsu: ambiguous job source");
  if(p.mode=="noritsu-ls600"&&p.jobEnabled){if(j->has("noritsuJobId"))p.job=noritsu::advanced::builtin_job(j->at("noritsuJobId").as_string());else {if(!j->has("noritsuJob"))throw std::invalid_argument("Noritsu: import original job parameters first");p.job=noritsu::advanced::read_job(j->at("noritsuJob"));}}
  return p;}
@@ -102,7 +103,49 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
  auto pixel_read=[&](int i){if(!gpuRead)return read(RGB{density[i*3],density[i*3+1],density[i*3+2]});RGB energy;for(int c=0;c<3;c++)energy[c]=std::log10(std::max(double(result[i*3+c]),1e-12));return energy;};
  const bool useNikon=p.mode=="nikon-scan"&&!f.monochrome;
  const bool useJob=useNoritsu&&p.jobEnabled;
- if(useNikon){
+ // The reference LUT replaces the entire ordinary Noritsu tone/colour path.
+ // Never apply it over a factory job or to a different emulsion.
+ const bool useRealpair=useNoritsu&&!useJob&&p.realpair&&f.stock=="kodak_portra_400";
+ if(useRealpair){
+  RGB dmin{},dmax{};
+  if(p.automatic){
+   // noritsu-tool uses independent 0.5/99.95 percentiles of optical
+   // density for borderless negatives. Our virtual frame has no rebate.
+   std::array<std::vector<double>,3> samples;
+   const int stride=std::max(1,count/16384);
+   for(int i=0;i<count;i+=stride){const auto logT=pixel_read(i);for(int c=0;c<3;c++)samples[c].push_back(-logT[c]);}
+   for(int c=0;c<3;c++){
+    auto& lane=samples[c];std::sort(lane.begin(),lane.end());
+    dmin[c]=lane[std::min(lane.size()-1,size_t(lane.size()*.005))];
+    dmax[c]=lane[std::min(lane.size()-1,size_t(lane.size()*.9995))];
+   }
+  }else{
+   // A fixed virtual-film anchor is stable across frames. The dmin/dmax
+   // measured on real Noritsu RAW files cannot be used with synthetic LEDs.
+   RGB clear{},dense{};
+   for(int c=0;c<3;c++){clear[c]=density_at(f,-.5,c,gamma);dense[c]=density_at(f,.5,c,gamma);}
+   const auto lower=read(clear),upper=read(dense);
+   for(int c=0;c<3;c++){dmin[c]=std::min(-lower[c],-upper[c]);dmax[c]=std::max(-lower[c],-upper[c]);}
+  }
+  for(int c=0;c<3;c++)dmax[c]=std::max(dmax[c],dmin[c]+.05);
+  if(frame_context_capture){frame_context_capture[0]=1;frame_context_capture[1]=0;}
+  const bool active=p.noritsu.active();
+  const noritsu::Operator op(p.noritsu);
+  const double exposureGain=std::exp2(p.exposure);
+  RGB keyGains{};
+  for(int c=0;c<3;c++)keyGains[c]=std::pow(10.,-p.keys[c]*.5);
+  parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){
+   const auto logT=pixel_read(i);
+   RGB value{};
+   for(int c=0;c<3;c++){
+    const double positive=(-logT[c]-dmin[c])/(dmax[c]-dmin[c]);
+    value[c]=realpair::portra400_linear(c,positive)*exposureGain*keyGains[c];
+   }
+   if(active)value=op.apply(value);
+   value=operator_tone(value,p);
+   for(int c=0;c<3;c++)result[i*3+c]=float(value[c]);
+  }});
+ }else if(useNikon){
   // Never use a manually edited film base/chemistry as the neutral reference:
   // the calibration would otherwise remove the user's channel adjustments.
   const Profile& anchor=nominal?*nominal:f;

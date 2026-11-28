@@ -24,7 +24,7 @@ internal val SCAN_CORRECTION_DEFAULTS: Map<String, Any> = linkedMapOf(
     "noritsuRed" to 1.0, "noritsuGreen" to 1.0, "noritsuBlue" to 1.0,
     "noritsuLow" to 100, "noritsuMid" to 100, "noritsuHigh" to 100, "noritsuUo" to 0,
     "noritsuJobEnabled" to false, "noritsuLocalContrast" to false, "noritsuFilmSharp" to false, "noritsuHueSat" to false,
-    "noritsuJobNormalize" to false,
+    "noritsuJobNormalize" to false, "noritsuPortra400Realpair" to false,
 )
 private val toneKeys = listOf("contrast", "blackPoint", "whitePoint")
 private val colourKeys = listOf("cyan", "magenta", "yellow")
@@ -86,6 +86,7 @@ private fun ScanGroup(id: String, title: String, changed: Boolean, content: @Com
     if(LocalQuietEditor.current) {
         QuietParameterGroup("scan-$id",title,summary=when(id){
             "noritsu-job"->"Заводской профиль · Film Sharp · Auto Contrast · Hue/Saturation"
+            "noritsu-realpair"->"Парная калибровка Portra 400 · реальный LS-600"
             "tone"->"Контраст · чёрная и белая точки"
             "colour"->"Устранение цветного оттенка"
             "noritsu-gradation"->"Гамма · тени · средние тона · света"
@@ -117,6 +118,8 @@ internal fun ScanWorkspace(s: ParamsState) {
     val mode = s.labString("outputModel.mode", "paper")
     val noritsu = mode == "noritsu-ls600"
     val profileActive = noritsu && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
+    val realpairSelected = s.labBoolean("outputModel.noritsuPortra400Realpair")
+    val realpairActive = noritsu && s.filmProfile == "kodak_portra_400" && !profileActive && realpairSelected
     val monochrome = stock?.optBoolean("monochrome") == true
     val automatic = s.labValue("outputModel.autoSetup") as? Boolean ?: true
     val reversal = StockCatalog.isReversalFilm(ctx, s.filmProfile) || stock?.optString("type") == "positive"
@@ -163,8 +166,9 @@ internal fun ScanWorkspace(s: ParamsState) {
         ScanSlider(s, "exposure", "Яркость скана · EV")
         if (profileActive) LabNote("Используется цветовой тракт задания. Старый автоподбор адаптера сохранён, но не применяется. EV и CMY здесь работают после выхода из профильного RGB.")
         else if (mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
-            SwitchRow(if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
+            SwitchRow(if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (realpairActive) "Авто Dmin/Dmax по кадру" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
                 if(mode=="nikon-scan")"Подбор общей яркости виртуального скана. Баланс каналов согласован с выбранной плёнкой; оценка RGB-усилений для реального Coolscan к виртуальному входу не применяется."
+                else if (realpairActive) "Оценка минимальной и максимальной оптической плотности каждого кадра (0,5% / 99,95%). Выключите для серии: используется постоянный эталон виртуальной Portra 400."
                 else if (noritsu) "Медиана и запас светов. Выключите для серии; автоэкспозиция камеры независима."
                 else if (automatic) "Подбор плотности и контраста для каждого кадра. Выключите для серии."
                 else "Фиксированный сканер для серии. Автоэкспозиция камеры настраивается независимо.")
@@ -177,6 +181,17 @@ internal fun ScanWorkspace(s: ParamsState) {
             if (monochrome) OutlinedButton(onClick = { s.chooseScanReceiver("lab-scan") }) { Text("Использовать Lab Scan для ч/б") }
         }
         if (noritsu && !monochrome) ScanGroup("noritsu-job", "Профильные стадии Noritsu", NORITSU_JOB_KEYS.any { s.scanValueChanged(it) }) { NoritsuJobControls(s) }
+        if (noritsu && !monochrome) ScanGroup("noritsu-realpair", "Portra 400 · парная калибровка LS-600", s.scanValueChanged("noritsuPortra400Realpair")) {
+            if (s.filmProfile != "kodak_portra_400") {
+                LabNote("Доступно только с Kodak Portra 400. Для других плёнок сохранён обычный режим Noritsu.")
+            } else if (profileActive) {
+                LabNote("Активен заводской профиль задания Noritsu. Отключите его выше, чтобы использовать парную калибровку. Эти два тракта нельзя складывать.")
+            } else {
+                SwitchRow("Калибровка по реальному скану", realpairSelected, { s.setLab("outputModel.noritsuPortra400Realpair", it) },
+                    "Экспериментальный LUT из пары негатив/позитив Noritsu LS-600: заменяет стандартную инверсию и цветовую кривую. Для виртуальной плёнки сенсор LS-600 не измерен; идентичность лабораторному скану не гарантирована.")
+                LabNote("Оставьте цвет Noritsu, градацию и общие поправки по умолчанию для исходного сравнения. Авто Dmin/Dmax включено по умолчанию; без него применится фиксированная нормализация виртуальной плёнки.")
+            }
+        }
         ScanGroup("tone", "Тон и уровни", toneKeys.any { s.scanValueChanged(it) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 toneKeys.forEach { ScanSlider(s, it) }
@@ -208,7 +223,7 @@ internal fun ScanWorkspace(s: ParamsState) {
             }
             ScanGroup("noritsu-colour", "Цвет Noritsu", NORITSU_COLOUR_KEYS.any { s.scanValueChanged(it) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LabNote(if(profileActive) "EV, CMY и RGB-множители правят результат после цветового тракта задания. Эти операторские поправки не меняют импортированные таблицы." else "RGB-множители меняют цвет готового позитива; CMY выше изменяет приёмник до тональной кривой. Поправки применяются последовательно.")
+                    LabNote(if(profileActive) "EV, CMY и RGB-множители правят результат после цветового тракта задания. Эти операторские поправки не меняют импортированные таблицы." else if(realpairActive) "Калибровка уже включает исходный тон и цвет. Градация, насыщенность и CMY работают после неё; начните с нейтральных значений." else "RGB-множители меняют цвет готового позитива; CMY выше изменяет приёмник до тональной кривой. Поправки применяются последовательно.")
                     NORITSU_COLOUR_KEYS.forEach { ScanSlider(s, it) }
                     TextButton(onClick = { s.clearScanValues(NORITSU_COLOUR_KEYS) }) { Text("Сбросить цвет Noritsu") }
                 }
