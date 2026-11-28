@@ -99,6 +99,8 @@ internal fun ParamsState.labEngineJson(): String {
         value.remove("noritsuJob");value.remove("noritsuJobId")
         NORITSU_JOB_KEYS.forEach{output?.remove(it)}
     }
+    if(!receiverAllowed||mode!="noritsu-ls600"||filmProfile!="kodak_portra_400"||output?.opt("noritsuJobEnabled")==true)
+        output?.remove("noritsuPortra400Realpair")
     // Dormant scanner metadata must not disable the engine's bounded paper-export route.
     if(!receiverAllowed||mode=="paper"||mode=="negative"||output?.length()==0)value.remove("outputModel")
     if(key!=null)value.put("virtualNegative",key)
