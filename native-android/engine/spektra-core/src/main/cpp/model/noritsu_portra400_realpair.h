@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 noritsu-tool contributors
 // Adapted for the Spektrafilm virtual C-41 receiver.
-// Source: https://github.com/rohanpandula/noritsu-tool/blob/cca0726c7602b412d4793ecf0bffe8678fe9f043/noritsu/profiles/portra400_calib.npz
+// Source: https://github.com/rohanpandula/noritsu-tool/blob/main/noritsu/profiles/portra400_calib.npz
 // Original MIT license: https://github.com/rohanpandula/noritsu-tool/blob/main/LICENSE
 // LUT is fitted to a real LS-600 Portra 400 negative/positive reference pair.
 // This does NOT calibrate the virtual LED/spectral capture geometry to real hardware.
