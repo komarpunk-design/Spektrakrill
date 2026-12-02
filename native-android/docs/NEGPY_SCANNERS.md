@@ -1,4 +1,4 @@
-# NegPy scanner models in SpektraFilm 9.79
+# NegPy scanner models in SpektraFilm 9.80
 
 Upstream: [marcinz606/NegPy](https://github.com/marcinz606/NegPy), pinned to
 `95003af8f82a1f9e2fc284b3456f0b4cbff2e667`. Based on SpektraFilm
@@ -89,7 +89,7 @@ curve or paper stage.
 ```
 linear scene RGB → SpektraFilm exposure/chemistry/effects → CMY negative density
  → 10^−(base + spectral dye density) → D50/CIE1931 integration
- → linear Adobe RGB → float32 clipped log10 transmittance
+ → linear Adobe RGB → float32 log10 transmittance (lower guard only)
  → nominal-stock neutral-axis calibration → NegPy normalized u
  → original NegPy tone curve → positive output density
  → original tetrahedral LUT → BPC → linear Adobe RGB
@@ -102,8 +102,9 @@ existing D50/color matrices. This is a colorimetric **virtual receiver**, not a
 measurement of the lamps, filters, CCD sensitivities or flare of any real machine.
 The stock's nominal sensitometry supplies 257 neutral references. Channels are
 mapped monotonically to the green log-transmittance axis, preserving its H&D
-shape while compensating orange base/crossover. Normalization span uses the
-stock's green derivative around ±0.15 logE and NegPy's default range 1.1475.
+shape while compensating orange base/crossover. Normalization span is NegPy's physical log10-density range 1.1475. It is not multiplied
+by the stock's sensitometric derivative. The green coordinate is directly affine;
+red/blue neutral-axis interpolation preserves that physical density scale.
 No manually chosen scanner color matrix or new artistic coefficients are used.
 The nominal stock is captured before user chemistry edits, so calibration cannot
 cancel those edits. Extreme log values extrapolate and roll off through the
@@ -181,11 +182,73 @@ available, so no measured hardware color-error claim is made.
 The Android release was built and its JVM/UI tests run. A real Android device or
 emulator was not available for installation/device export qualification. Details,
 numeric errors, full-resolution metadata and APK checksums are provided alongside
-the release. CPU float32 image storage is used; NegPy's WGSL GPU backend is not
-ported. No existing processing algorithm or Noritsu source table was replaced.
+the release. Float32 image storage is used. The existing Vulkan context now runs
+NegPy spectral normalization and the original characteristic curve, tetrahedral
+lookup, output matrix and OETF. This is a GLSL/SPIR-V transcription, not a
+WGSL runtime port. CPU execution remains the independent fallback/reference. No existing processing algorithm or Noritsu source table was replaced.
 
 Attribution: NegPy / Marcinz606 and contributors, original upstream notices;
 Nikon table provenance includes Rohan Pandula's
 [cool-colors](https://github.com/rohanpandula/cool-colors). OEM names remain their
 respective owners' trademarks. `LICENSE-NegPy.txt`, `NOTICE-NegPy.md` and the
 public-domain ICC are in `assets/spektra/negpy/`.
+
+## 9.80 technical audit correction
+
+The 9.79 adapter used `range = stock_green_gamma * 1.1475` while retaining the
+fixed NegPy curve slope calibrated for physical optical density. Its normalized
+boundary matched the original curve, but the boundary itself was in the wrong
+units: physical contrast was divided by the nominal stock gamma. For Portra 400
+and Ektar 100, that was approximately a 2.10x and 1.99x unintended gain.
+
+9.80 corrects the input units. It does not lower the contrast control or change
+any original profile's tone constants. The full normalization uses upstream
+`log_density_open` semantics (only the 1e-6 lower guard), preserving values above
+sensor white; the analysis meter retains its separate sensor-white ceiling.
+The green reference is affine rather than extrapolated from near-flat sampled
+knots. GPU red/blue interval slopes are solved in double before packing, avoiding
+subtraction of almost equal float32 y-values in the shader. Integrated spectral
+D50 chromaticity is used consistently for the CAT02 matrices; the rounded D50 xy
+of a different convention must not be mixed into physical reference tests.
+
+`physical_reference.py` uses independent colour-science 0.4.7 spectral integration.
+`audit_checks.py` verifies this physical input contract before its LUT/curve tests.
+The original `verify.py` alone was not sufficient: testing at equivalent,
+already-normalized inputs could not detect the 9.79 scaling mistake.
+
+Performance problems were also in the adapter: a complete CPU frame prepass was
+repeated on every downstream edit; calibration was built twice; every frame ran
+81 CPU exponentials per pixel; the new receivers never requested Vulkan.
+Now the per-engine frame meter is keyed by source/film/development/grain state,
+not scanner controls. Prepared spectral/calibration data, CPU normalized planes,
+draft and settled film/grain tiers are bounded and reused. Source mutation,
+chemistry, grain, geometry and profile invalidation cannot reuse stale results.
+
+The Vulkan implementation is `gpu/negpy_scanner.comp`, embedded as validated
+SPIR-V 1.0 built by NDK 28.2 glslc. One upload feeds a resident normalization plane,
+then the tone/LUT/matrix/OETF pass, then one final readback. A warm scanner edit
+reuses the resident plane and needs no image upload. All three original LUTs are
+cached together, so model selection does not upload them again. Full-resolution
+work is sliced within device storage/dispatch limits; CPU gamut/optical tools,
+when active, receive linear output and encoding follows only once.
+
+Every profile/output domain is qualified on the selected Vulkan device using a
+343-point density grid. Each accepted frame also compares 64 deterministic
+samples with the CPU reference. Non-finite/failed/out-of-tolerance work is fully
+replaced by CPU output. Numerical qualification and frame fallbacks are observable
+in `spk.operators.v1`; uploads, readbacks and submissions are in stage diagnostics.
+The new scanner sub-stages are nested, not added twice to pipeline totals.
+A pre-existing extra closing brace in `spk.stage_timings.v1` was fixed so strict
+JSON profiling works. This changes diagnostics only, not Noritsu pixels.
+
+Validation: the original 153 oracle checks; 259 added physical/GPU checks; native
+context/tier/source/grain invalidation, cancellation and GPU resource-recovery
+gates; 12 independent before/after Noritsu pixel cases plus the factory pipeline.
+The factory probe's invalid-job fixture previously mutated its shared cached Job
+and poisoned its own later renders (reproduced on the unchanged 9.79 engine).
+Only the test fixture was fixed, not the Noritsu algorithms/data.
+
+Host benchmarks explicitly label CPU versus Mesa Lavapipe software Vulkan.
+They do not establish phone GPU performance. Final release measurements and
+Android-build/test results are in the accompanying audit report and evidence.
+The physical hardware limitations listed above still apply.

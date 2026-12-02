@@ -91,12 +91,13 @@ inline RGB operator_tone(RGB value,const Params& p) {
 }
 /** Read CMY densities through Fotufilm's 630/545/465 nm LED receiver, then invert
  * using its softplus scan curve. Calibration/timing is adapted to Spektrafilm. */
-inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false){
+inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
  if(p.mode=="paper"||p.mode=="negative"||f.is_positive())return false;
  ScopedStage receiverTiming(STG_SCAN);
  int count=w*h,n=f.n_samples;if(n<1)return false;
  if(negpy::is_mode(p.mode)){
   negpy::Options options;options.automatic=p.automatic;options.anchor=p.frameShift;options.exposure=p.exposure;options.keys=p.keys;
+  options.allow_gpu=allowReceiverGpu;options.cache=negpyCache;options.meter_only=frame_context_capture!=nullptr;
   options.contrast=p.contrast;options.black=p.black;options.white=p.white;options.color_space=cs;options.encoded=encoded;
   options.blur=blur;options.usm_sigma=usmSigma;options.usm_amount=usmAmount;options.gamut=gamut;options.knee=knee;options.limit=limit;options.power=power;
   double anchor=negpy::scan(f,nominal,p.mode,density,w,h,result,options);

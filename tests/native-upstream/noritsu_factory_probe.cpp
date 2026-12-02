@@ -23,7 +23,11 @@ int main(int argc,char**argv)try{
  auto unsafe=spk::json::parse(profile);
  for(auto& value:unsafe->object["rgbToYcc"]->object["offsets"]->array)value->number=0;
  bool rejected=false;try{read_job(*unsafe);}catch(...){rejected=true;}check(rejected,"large kernel outside verified float32 sum domain is rejected");
- auto broken=std::const_pointer_cast<Job>(read_job(*root));for(auto& gamma:broken->gamma)std::fill(gamma.begin(),gamma.end(),0);
+ // read_job returns an immutable cached job. Corrupt only a private JSON
+ // fixture before parsing, otherwise this test poisons later factory renders.
+ auto brokenJson=spk::json::parse(profile);
+ for(auto& block:brokenJson->object["gammaBgrHex"]->array)std::fill(block->str.begin(),block->str.end(),'0');
+ auto broken=read_job(*brokenJson);
  rejected=false;try{spk::noritsu::input::calibrate(*broken);}catch(...){rejected=true;}check(rejected,"a flat unusable job cannot silently claim neutral calibration");
  spk_engine* engine=nullptr;check(spk_engine_create(argv[1],&engine)==SPK_OK,"engine created");
  struct Owner{spk_engine* p;~Owner(){spk_engine_destroy(p);}}owner{engine};

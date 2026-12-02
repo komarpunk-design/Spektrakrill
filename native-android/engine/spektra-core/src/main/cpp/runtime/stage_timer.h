@@ -55,6 +55,12 @@ enum StageSlot {
     STG_GLARE,            // SUB-MEASURE of scan: viewing-glare FIELD build (print
                           // route). The per-pixel add is folded into the scan loops
                           // and is not separable from them.
+    STG_NEGPY_PREPARE,    // nested NegPy scanner setup / prepared calibration
+    STG_NEGPY_SPECTRAL,   // nested spectral integral + log/stock normalization
+    STG_NEGPY_METER,      // nested exposure statistics (or cached frame anchor)
+    STG_NEGPY_TONE,       // nested characteristic curve + tetra LUT + matrix
+    STG_NEGPY_ENCODE,     // nested final clipping / OETF
+    STG_NEGPY_FRAME,      // cross-stage canonical frame prepass; not added twice
     STG_COUNT
 };
 
@@ -75,6 +81,12 @@ inline const char* stage_name(int s) {
         case STG_SCAN:          return "scan";
         case STG_SCAN_SPATIAL:  return "scan_spatial";
         case STG_GLARE:         return "glare_field";
+        case STG_NEGPY_PREPARE:  return "negpy_prepare";
+        case STG_NEGPY_SPECTRAL: return "negpy_spectral_normalize";
+        case STG_NEGPY_METER:    return "negpy_meter";
+        case STG_NEGPY_TONE:     return "negpy_tone_lut_matrix";
+        case STG_NEGPY_ENCODE:   return "negpy_encode";
+        case STG_NEGPY_FRAME:    return "negpy_frame_context";
         default:                return "?";
     }
 }
@@ -561,7 +573,7 @@ inline void stage_timing_note_gpu_pointwise_self_test(
 }
 
 inline bool stage_slot_is_nested(int slot) {
-    return slot == STG_SCAN_SPATIAL || slot == STG_GLARE;
+    return slot == STG_SCAN_SPATIAL || slot == STG_GLARE || slot >= STG_NEGPY_PREPARE;
 }
 
 inline double stage_timing_top_level_ms(const StageTimingSnapshot& snapshot) {
@@ -914,7 +926,10 @@ inline int stage_timings_json_format(char* buf, int cap) {
         "\"self_test_buffer_allocations\":%u,"
         "\"self_test_static_upload_bytes\":%llu},"
         "\"nested_stages\":{\"scan_spatial\":\"scan\","
-        "\"glare_field\":\"scan\"}}}",
+        "\"glare_field\":\"scan\",\"negpy_prepare\":\"scan\","
+        "\"negpy_spectral_normalize\":\"scan\",\"negpy_meter\":\"scan\","
+        "\"negpy_tone_lut_matrix\":\"scan\",\"negpy_encode\":\"scan\","
+        "\"negpy_frame_context\":\"render\"}}",
         snapshot.gpu_pointwise.self_test_duration_ms,
         snapshot.gpu_pointwise.self_test_chain_runs,
         snapshot.gpu_pointwise.self_test_dispatches,

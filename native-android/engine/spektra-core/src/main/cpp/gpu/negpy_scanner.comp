@@ -1,0 +1,108 @@
+// GPL-3.0-only. NegPy 95003af print curve and tetrahedral LUT interpolation.
+// Spectral/nominal-stock input adapter: SpektraFilm. Float32, no hardware texture
+// interpolation, no extra contrast/gamma. Two operations share a resident plane.
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Source { float source[]; };
+layout(std430,binding=1) writeonly buffer Destination { float destination[]; };
+layout(std430,binding=2) readonly buffer Receiver { float receiver[]; };
+layout(std430,binding=3) readonly buffer Tables { float tables[]; };
+layout(push_constant,std430) uniform Push {
+    uint count;uint op;uint lut;uint flags;
+    float slope;float pivot;float midtone;float width;
+    float vstar;float dmax;float shoulder;float toe;
+    float black;float emax;float blackpoint;float inv_range;
+    vec4 shift;
+    vec4 matrix[3];
+} p;
+float normalize_channel(float value,int channel) {
+    if(channel==1)return .46+(value-receiver[498])/receiver[499];
+    int n=int(receiver[495+channel]);int offset=500+channel*771;
+    int low=0,high=n;
+    while(low<high) {
+        int mid=(low+high)/2;
+        if(value<receiver[offset+mid*3])high=mid;else low=mid+1;
+    }
+    int hi=clamp(low,1,n-1),lo=hi-1;
+    float x0=receiver[offset+lo*3],y0=receiver[offset+lo*3+1];
+    // Slopes were solved in double. Subtracting quantized y knots on device
+    // loses precision near the toe/shoulder and destabilizes extrapolation.
+    return y0+(value-x0)*receiver[offset+lo*3+2];
+}
+vec3 normalized_negative(vec3 density) {
+    precise vec3 xyz=vec3(0);
+    for(int band=0;band<81;++band) {
+        int b=band*3;
+        precise float d=density.x*receiver[b]+density.y*receiver[b+1]+density.z*receiver[b+2];
+        float light=exp2(-d*3.321928094887362);
+        xyz+=light*vec3(receiver[243+b],receiver[244+b],receiver[245+b]);
+    }
+    vec3 u;
+    for(int c=0;c<3;++c) {
+        int b=486+c*3;
+        precise float value=receiver[b]*xyz.x+receiver[b+1]*xyz.y+receiver[b+2]*xyz.z;
+        // Upstream NormalizationProcessor.log_density_open: no upper clamp.
+        float lg=log2(max(value,1e-6))*0.3010299956639812;
+        u[c]=normalize_channel(lg,c);
+    }
+    return u;
+}
+vec3 node(ivec3 position) {
+    int at=int(p.lut)*107811+((position.x*33+position.y)*33+position.z)*3;
+    return vec3(tables[at],tables[at+1],tables[at+2]);
+}
+vec3 tetra(vec3 density) {
+    vec3 grid=clamp(density/p.emax,vec3(0),vec3(1))*32.;
+    ivec3 cell=min(ivec3(grid),ivec3(31));vec3 t=grid-vec3(cell);
+    ivec3 order;
+    if(t.x>=t.y) {
+        if(t.y>=t.z)order=ivec3(0,1,2);
+        else if(t.x>=t.z)order=ivec3(0,2,1);else order=ivec3(2,0,1);
+    } else {
+        if(t.z>=t.y)order=ivec3(2,1,0);
+        else if(t.z>=t.x)order=ivec3(1,2,0);else order=ivec3(1,0,2);
+    }
+    ivec3 corner=cell;vec3 previous=node(corner);precise vec3 value=previous;
+    for(int j=0;j<3;++j) {
+        corner[order[j]]+=1;vec3 next=node(corner);
+        value+=t[order[j]]*(next-previous);previous=next;
+    }
+    return value;
+}
+float softplus(float x){return max(x,0.)+log(1.+exp(-abs(x)));}
+float stable_tanh(float x){float e=exp(-2.*abs(x));return sign(x)*(1.-e)/(1.+e);}
+float encode(float value,uint space) {
+    if(space==1u)return pow(value,0.4547069271758437);
+    if(space==2u)return value<0.001953125?16.*value:pow(value,1./1.8);
+    if(space==3u)return value<0.018?4.5*value:1.099*pow(value,.45)-.099;
+    if(space==4u||space==5u)return value;
+    return value<=.0031308?12.92*value:1.055*pow(value,1./2.4)-.055;
+}
+vec3 positive(vec3 input_value) {
+    precise vec3 u=input_value+p.shift.xyz;vec3 density;
+    for(int c=0;c<3;++c) {
+        precise float v=p.slope*(u[c]-p.pivot);
+        v+=p.midtone*p.width*stable_tanh((v-p.vstar)/p.width);
+        float lower=softplus(p.shoulder*v)/p.shoulder;
+        density[c]=p.dmax-softplus(p.toe*(p.dmax-lower))/p.toe;
+    }
+    bool bw=(p.flags&1u)!=0u;
+    vec3 value=bw?exp2(-density*3.321928094887362):tetra(density);
+    value=clamp((value-vec3(p.black))/(1.-p.black),vec3(0),vec3(1));
+    if(bw)value=vec3(dot(value,vec3(.2974,.6273,.0753)));
+    value=(value-vec3(p.blackpoint))*p.inv_range;
+    precise vec3 result;
+    for(int c=0;c<3;++c)result[c]=p.matrix[c].x*value.x+p.matrix[c].y*value.y+p.matrix[c].z*value.z;
+    if((p.flags&4u)!=0u) {
+        result=clamp(result,vec3(0),vec3(1));
+        if((p.flags&2u)!=0u)for(int c=0;c<3;++c)result[c]=encode(result[c],(p.flags>>8)&7u);
+        result=clamp(result,vec3(0),vec3(1));
+    }
+    return result;
+}
+void main() {
+    uint pixel=gl_GlobalInvocationID.x;if(pixel>=p.count)return;
+    uint i=pixel*3;vec3 value=vec3(source[i],source[i+1],source[i+2]);
+    vec3 result=p.op==0u?normalized_negative(value):p.op==2u?value:p.op==3u?tetra(value):positive(value);
+    destination[i]=result.x;destination[i+1]=result.y;destination[i+2]=result.z;
+}

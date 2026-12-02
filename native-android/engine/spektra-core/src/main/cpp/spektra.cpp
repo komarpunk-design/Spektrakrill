@@ -325,6 +325,12 @@ struct spk_engine {
     std::mutex film_cache_mutex;
     FilmMemoSlot film_memo[2];
     FilmMemoSlot grain_memo[2];
+    // Used only by the three NegPy receivers. Noritsu retains its own path.
+    spk::negpy::Cache negpy_cache;
+    // Keep the draft and settled preview tiers independently. Legacy receivers
+    // retain the original one-slot memos above; no Noritsu path is changed.
+    FilmMemoSlot negpy_film_memo[2];
+    FilmMemoSlot negpy_grain_memo[2];
 
     // SPECTRAL 3D-LUT memo (PERF), shared by the opt-in scanner LUT (scan()) and
     // the opt-in enlarger LUT (print_expose()). Both are pure functions of the
@@ -1430,9 +1436,14 @@ template<class Buffer> static void apply_grain_cached(spk_engine* eng,int route,
     key=fnv1a64(key,&params.pixel_size_um,sizeof(params.pixel_size_um));
     const auto lab=spk::lab_dependencies::key(p->experimental_json,false,false);
     key=fnv1a64(key,lab.data(),lab.size());
+    const bool negpy_receiver=route==spk_engine::kMemoScan&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
     {
         std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
-        auto& slot=eng->grain_memo[route];
+        auto& slot=negpy_receiver?eng->negpy_grain_memo[0]:eng->grain_memo[route];
+        if(negpy_receiver&&(!slot.valid||slot.key!=key)) {
+            auto& second=eng->negpy_grain_memo[1];
+            if(second.valid&&second.key==key)std::swap(slot,second);
+        }
         if(slot.valid&&slot.key==key&&slot.entry.width==w&&slot.entry.height==h&&slot.entry.film_density_cmy.size()==density.size()) {
             density.assign(slot.entry.film_density_cmy.begin(),slot.entry.film_density_cmy.end());
             ++slot.hits;spk::stage_timing_note_cache(spk::STG_GRAIN,true);return;
@@ -1442,7 +1453,11 @@ template<class Buffer> static void apply_grain_cached(spk_engine* eng,int route,
     spk::apply_film_grain(w,h,film,params,density.data());
     if(spk::parallel_cancellation_requested())return;
     std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
-    store_density(eng->grain_memo[route],key,w,h,density);
+    if(negpy_receiver) {
+        if(eng->negpy_grain_memo[0].valid&&eng->negpy_grain_memo[0].key!=key)
+            std::swap(eng->negpy_grain_memo[0],eng->negpy_grain_memo[1]);
+        store_density(eng->negpy_grain_memo[0],key,w,h,density);
+    }else store_density(eng->grain_memo[route],key,w,h,density);
 }
 
 // Request lifetime and immutable provenance are separate. One-shot renders
@@ -2680,6 +2695,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     // item 2): no key hash, no lookup, no store — the warm slot stays intact.
     const bool use_scan_film_cache =
         !scan_tap_bypass && (!grain || cache_before_grain) && !one_shot_render(p);
+    const bool negpy_receiver=spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
 
     bool scan_film_cache_hit = false;
     // One key per render: hash materialized content for mutable inputs, or
@@ -2687,7 +2703,9 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     uint64_t scan_film_key = 0;
     auto store_scan_film = [&] {
         std::lock_guard<std::mutex> g(eng->film_cache_mutex);
-        auto& slot = eng->film_memo[spk_engine::kMemoScan];
+        auto& slot = negpy_receiver?eng->negpy_film_memo[0]:eng->film_memo[spk_engine::kMemoScan];
+        if(negpy_receiver&&slot.valid&&slot.key!=scan_film_key)
+            std::swap(slot,eng->negpy_film_memo[1]);
         store_density(slot,scan_film_key,width,height,density_cmy);
         if (cache_before_grain) ++slot.pregrain_misses; else ++slot.misses;
     };
@@ -2696,7 +2714,11 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
             pin.rgb, width, height, in->color_space, p, resize_pixel_size_um,
             fparams.bw_exposure_correction,immutable_input_stamp(pin,in));
         std::lock_guard<std::mutex> g(eng->film_cache_mutex);
-        auto& slot = eng->film_memo[spk_engine::kMemoScan];
+        auto& slot = negpy_receiver?eng->negpy_film_memo[0]:eng->film_memo[spk_engine::kMemoScan];
+        if(negpy_receiver&&(!slot.valid||slot.key!=scan_film_key)) {
+            auto& second=eng->negpy_film_memo[1];
+            if(second.valid&&second.key==scan_film_key)std::swap(slot,second);
+        }
         if (slot.valid && slot.key == scan_film_key &&
             slot.entry.width == width && slot.entry.height == height &&
             slot.entry.film_density_cmy.size() == out_elems) {
@@ -2833,7 +2855,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
 
     final_rgb->resize(static_cast<size_t>(npix) * 3);
     if(negative.workflow=="negative-clear")std::fill(film.base_density.begin(),film.base_density.end(),0);
-    if(!spk::outputs::scan(film, spk::outputs::read_params(p->experimental_json), density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0))
+    if(!spk::outputs::scan(film, spk::outputs::read_params(p->experimental_json), density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
         spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
     else if(sparams.tone_curve.active) {
         for(int i=0;i<npix;i++)for(int c=0;c<3;c++)(*final_rgb)[i*3+c]=sparams.tone_curve.apply(c,(*final_rgb)[i*3+c]);
@@ -4991,7 +5013,10 @@ spk_status spk_engine_forget_profile(spk_engine* eng, const char* id) {
         eng->film_memo[1].valid = false;
         eng->film_memo[0].key = 0;
         eng->film_memo[1].key = 0;
+        for(auto& slot:eng->negpy_film_memo){slot.entry={};slot.valid=false;slot.key=0;}
+        for(auto& slot:eng->negpy_grain_memo){slot.entry={};slot.valid=false;slot.key=0;}
     }
+    spk::negpy::clear_cache(eng->negpy_cache);
     return SPK_OK;
 }
 
@@ -5095,6 +5120,7 @@ static spk_status prepare_negpy_frame(spk_engine* eng,const spk_image* in,const 
     try {
         const auto receiver=spk::outputs::read_params(p->experimental_json);
         if(p->scan_film&&spk::negpy::is_mode(receiver.mode)&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor)&&!spk::outputs::frame_context_capture){
+            spk::ScopedStage context_timer(spk::STG_NEGPY_FRAME);
             double context[2];const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
             if(status!=SPK_OK)return status;spk::negpy::frame_anchor=context[1];
         }
@@ -5363,17 +5389,53 @@ spk_status spk_simulate_tap(spk_engine* eng, const spk_image* in,
 spk_status spk_meter_scanner_context(spk_engine* eng,const spk_image* in,const spk_params* p,double out[2]) {
     return spk_meter_scanner_context_cancellable(eng,in,p,out,nullptr,nullptr);
 }
+// Every upstream dependency is included, while receiver-only edits are excluded.
+// Grain needs its OWN fields in addition to the pregrain film memo's signature.
+static uint64_t negpy_frame_key(spk_engine* eng,const spk_image* in,const spk_params* p) {
+    uint64_t source=immutable_input_identity(in);
+    if(!source)source=fnv1a64(0xcbf29ce484222325ULL,in->data,size_t(in->width)*in->height*12);
+    spk_params meter=*p;meter.allow_gpu_scan=0;
+    const double pixel_size=(p->film_format_mm>0?p->film_format_mm:35.f)*1000./std::max(in->width,in->height);
+    uint64_t key=compute_film_cache_key({},in->width,in->height,in->color_space,&meter,pixel_size,1.,source);
+#define FOLD_NEGPY_FIELD(field) key=fnv1a64(key,&p->field,sizeof(p->field))
+    FOLD_NEGPY_FIELD(grain_sublayers_active);FOLD_NEGPY_FIELD(grain_particle_area_um2);
+    FOLD_NEGPY_FIELD(grain_particle_scale);FOLD_NEGPY_FIELD(grain_particle_scale_layers);
+    FOLD_NEGPY_FIELD(grain_density_min);FOLD_NEGPY_FIELD(grain_uniformity);
+    FOLD_NEGPY_FIELD(grain_blur);FOLD_NEGPY_FIELD(grain_blur_dye_clouds_um);
+    FOLD_NEGPY_FIELD(grain_micro_structure);FOLD_NEGPY_FIELD(grain_n_sub_layers);
+#undef FOLD_NEGPY_FIELD
+    if(p->input_color_space)key=fnv1a64(key,p->input_color_space,std::strlen(p->input_color_space));
+    // Loading refreshes the user-profile stamp. Bundled profiles are immutable.
+    (void)load_engine_profile(eng,p->film_profile?p->film_profile:"");
+    std::lock_guard<std::mutex> lock(eng->cache_mutex);
+    const auto at=eng->profile_stamp.find(p->film_profile?p->film_profile:"");
+    if(at!=eng->profile_stamp.end())key=fnv1a64(key,&at->second,sizeof(at->second));
+    return key;
+}
 spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image* in,const spk_params* p,double out[2],spk_cancel_check cancel,void* user) try {
     clear_last_error_message();
     if(cancellation_requested(cancel,user))return SPK_ERR_CANCELLED;
     if(!eng||!p||!out||!valid_rgb_shape(in))return SPK_ERR_BAD_ARGS;
     out[0]=1;out[1]=0;
-    const int longest=std::max(in->width,in->height),edge=spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode)?1024:std::clamp(p->preview_max_size,64,2048);
+    const auto receiver=spk::outputs::read_params(p->experimental_json);
+    const bool negpy=spk::negpy::is_mode(receiver.mode);
+    const bool cache_meter=negpy&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor);
+    const uint64_t key=cache_meter?negpy_frame_key(eng,in,p):0;
+    if(cache_meter) {
+        const bool hit=spk::negpy::lookup_frame_anchor(eng->negpy_cache,key,out[1]);
+        spk::stage_timing_note_cache(spk::STG_NEGPY_FRAME,hit);
+        if(hit)return SPK_OK;
+    }
+    const int longest=std::max(in->width,in->height),edge=negpy?1024:std::clamp(p->preview_max_size,64,2048);
     spk_image sample=*in;std::vector<float> pixels;
     if(longest>edge){const double scale=double(edge)/longest;sample.width=std::max(1,int(std::lround(in->width*scale)));sample.height=std::max(1,int(std::lround(in->height*scale)));downscale_bilinear(in->data,in->width,in->height,sample.width,sample.height,&pixels);sample.data=pixels.data();}
     struct Capture {double* old=spk::outputs::frame_context_capture;Capture(double* p){spk::outputs::frame_context_capture=p;}~Capture(){spk::outputs::frame_context_capture=old;}} capture(out);
     spk_params params=*p;params.disable_buffer_memos=1;params.allow_gpu_scan=0;params.gpu_export=params.gpu_preview=0;
-    spk::FloatBuffer result;return run_scan_film(eng,&sample,&params,&result,nullptr,nullptr,nullptr,nullptr,cancel,user);
+    if(negpy)params.disable_buffer_memos=p->disable_buffer_memos;
+    spk::FloatBuffer result;
+    const auto status=run_scan_film(eng,&sample,&params,&result,nullptr,nullptr,nullptr,nullptr,cancel,user);
+    if(cache_meter&&status==SPK_OK)spk::negpy::store_frame_anchor(eng->negpy_cache,key,out[1]);
+    return status;
 } catch(const std::bad_alloc&){return SPK_ERR_OOM;}
   catch(const std::exception& error){set_last_error_message(error.what());return SPK_ERR_BAD_ARGS;}
 

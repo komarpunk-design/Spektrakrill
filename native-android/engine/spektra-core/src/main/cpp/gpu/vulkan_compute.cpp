@@ -25,6 +25,7 @@
  * so the probe's error measurements are unaffected.
  */
 #include "gpu/vulkan_compute.h"
+#include "gpu/negpy_gpu.h"
 #include "runtime/memory_budget.h"
 #include "runtime/stage_timer.h"
 
@@ -72,6 +73,9 @@ const char* pointwise_fallback_reason_name(PointwiseFallbackReason reason) noexc
 #ifndef SPK_ENABLE_VULKAN
 
 namespace spk::gpu {
+bool render_negpy(const NegpyRequest&,NegpyDiagnostics* d) noexcept {
+    if(d){*d={};d->reason="vulkan-disabled";}return false;
+}
 bool render_pointwise_chain(const PointwiseChainRequest&, PointwiseChainOutput*,
                             PointwiseChainDiagnostics* diagnostics) noexcept {
     if (diagnostics) {
@@ -200,6 +204,7 @@ bool halation_scatter(const HalationScatterRequest&, double*,
 #include "gpu/scan_spectral_chain_spv.h"
 #include "gpu/scan_spectral_lin_spv.h"
 #include "gpu/scan_spectral_spv.h"
+#include "gpu/negpy_scanner_spv.h"
 
 namespace spk::gpu {
 namespace {
@@ -320,6 +325,13 @@ struct Ctx {
     };
     Kernel scanFused;  // scan_spectral.comp (density -> encoded sRGB)
     Kernel scanLin;    // scan_spectral_lin.comp (density -> unclipped linear RGB)
+    struct NegpyState {
+        Kernel kernel;
+        ResidentBuf normalized;
+        VkDescriptorSet toneSet=VK_NULL_HANDLE;
+        uint64_t frameKey=0;
+        uint32_t pixels=0;
+    } negpy;
     // grain.comp (#214) reuses this shape exactly: four storage bindings
     // (density cells, accumulated output, per-cell constants, one atomic
     // counter) and a push constant that fits inside the range the scan layout
@@ -742,12 +754,13 @@ struct Ctx {
         // rather than risk dropping the group that is actually running.
         const bool known = inside(scanFused) || inside(scanLin) || inside(grainK) ||
                            inside(glareK) || inside(maskK) || keepFft || inside(filmK) ||
-                           inside(halation) || inside(pointwise) || inside(frame);
+                           inside(halation) || inside(pointwise) || inside(frame) || inside(negpy);
         if (!known) return false;
         const std::uint64_t before = gpu_reserved_bytes_locked();
         vkDeviceWaitIdle(device);
         if (!inside(scanFused)) destroyKernel(scanFused);
         if (!inside(scanLin)) destroyKernel(scanLin);
+        if (!inside(negpy)) destroyNegpy();
         if (!inside(grainK)) destroyKernel(grainK);
         if (!inside(glareK)) destroyKernel(glareK);
         if (!inside(maskK)) destroyKernel(maskK);
@@ -837,6 +850,7 @@ struct Ctx {
         vkDeviceWaitIdle(device);
         destroyKernel(scanFused);
         destroyKernel(scanLin);
+        destroyNegpy();
         destroyKernel(grainK);
         destroyKernel(glareK);
         destroyKernel(maskK);
@@ -844,6 +858,10 @@ struct Ctx {
         for (ResidentBuf& b : fftWork) destroyResidentBuf(b);
         destroyFrame();
         destroyKernel(filmK);
+    }
+    void destroyNegpy() {
+        destroyKernel(negpy.kernel);destroyResidentBuf(negpy.normalized);
+        negpy.toneSet=VK_NULL_HANDLE;negpy.frameKey=0;negpy.pixels=0;
     }
     void destroyHalation() {
         if (!device) return;
@@ -999,7 +1017,7 @@ struct ScanPush { uint32_t npix; float m[12]; };  // std430 push constant (match
 // wider than ScanPush (52). Declaring a range shorter than the shader reads is
 // invalid use that a driver may honour or not, so the size is the caller's.
 bool build_scan_pipeline(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t spvBytes,
-                         uint32_t pushBytes = sizeof(ScanPush)) {
+                         uint32_t pushBytes = sizeof(ScanPush),uint32_t descriptorSets=1) {
     VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smci.codeSize = spvBytes;
     smci.pCode = spv;
@@ -1033,9 +1051,9 @@ bool build_scan_pipeline(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t spv
     cpci.layout = s.pl;
     if (vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &s.pipe) != VK_SUCCESS) return false;
 
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4};
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4*descriptorSets};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dpci.maxSets = 1;
+    dpci.maxSets = descriptorSets;
     dpci.poolSizeCount = 1;
     dpci.pPoolSizes = &ps;
     if (vkCreateDescriptorPool(c.device, &dpci, nullptr, &s.dpool) != VK_SUCCESS) return false;
@@ -1677,6 +1695,8 @@ bool release_resources_locked(bool preserve_pipelines) {
         // are rewritten on buffer growth; retain pipeline/command objects only.
         auto trim=[&](Ctx::Kernel& k){c->destroyBuf(k.in);c->destroyBuf(k.out);c->destroyBuf(k.dyeB);c->destroyBuf(k.cmfB);k.boundResident=false;k.tableSource.forget();k.curveSource.forget();};
         trim(c->scanFused);trim(c->scanLin);trim(c->grainK);trim(c->glareK);
+        trim(c->negpy.kernel);c->destroyResidentBuf(c->negpy.normalized);
+        c->negpy.frameKey=0;c->negpy.pixels=0;
         trim(c->maskK);trim(c->fftK);trim(c->filmK);
         for(auto& b:c->fftWork)c->destroyResidentBuf(b);
         c->destroyFrame();
@@ -2024,6 +2044,160 @@ bool scan_spectral_linear(const float* cmy, float* rgb, uint32_t npix,
     Ctx& c = ctx();
     return dispatch_scan(c, c.scanLin, kScanSpectralLinSpv, sizeof(kScanSpectralLinSpv),
                          cmy, rgb, npix, dye, icmf, xyz2rgb);
+}
+
+// A NegPy scanner is one device-resident DAG, not a series of CPU/GPU operators.
+// Static receiver data and all THREE exact NegPy tables are uploaded only when
+// their bytes change. The normalized input survives scanner-only edits.
+bool render_negpy(const NegpyRequest& r,NegpyDiagnostics* diagnostics) noexcept {
+    NegpyDiagnostics local;
+    auto& d=diagnostics?*diagnostics:local;d={};
+    try {
+        std::lock_guard<GpuMutex> lock(gpu_mutex());
+        Ctx& c=ctx();
+        if(!c.ok){d.reason="vulkan-unavailable";return false;}
+        if(c.frame.open){d.reason="resident-frame-busy";return false;}
+        if(!r.source||!r.output||r.source==r.output||!r.count||!r.receiver||
+            r.receiver_count!=2813||!r.luts||r.lut_count!=323433||r.push.lut>2) {
+            d.reason="invalid-request";return false;
+        }
+        auto& state=c.negpy;auto& k=state.kernel;
+        auto fail=[&](const char* reason) {
+            d.engaged=false;d.reason=reason;
+            vkDeviceWaitIdle(c.device);c.destroyNegpy();return false;
+        };
+        if(!k.pipelineReady&&!build_scan_pipeline(c,k,kNegpyScannerSpv,sizeof(kNegpyScannerSpv),sizeof(NegpyPush),2))
+            return fail("pipeline-failed");
+        if(!state.toneSet) {
+            VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            alloc.descriptorPool=k.dpool;alloc.descriptorSetCount=1;alloc.pSetLayouts=&k.dsl;
+            if(vkAllocateDescriptorSets(c.device,&alloc,&state.toneSet)!=VK_SUCCESS)return fail("descriptor-failed");
+        }
+        const uint32_t maxSlice=uint32_t(std::min<uint64_t>(65535ull*64,
+            c.properties.limits.maxStorageBufferRange/12));
+        if(!maxSlice){d.reason="buffer-limit";return false;}
+        const uint32_t capacity=std::min(r.count,maxSlice);
+        const VkDeviceSize bytes=VkDeviceSize(capacity)*12;
+        const VkDeviceSize receiverBytes=VkDeviceSize(r.receiver_count)*4;
+        const VkDeviceSize lutBytes=VkDeviceSize(r.lut_count)*4;
+        const bool cacheable=r.cacheable&&r.frame_key&&r.count<=maxSlice;
+        bool reuse=cacheable&&state.frameKey==r.frame_key&&state.pixels==r.count;
+        const bool receiverHit=k.dyeB.buf&&k.dyeB.cap>=receiverBytes&&k.tableSource.matches(r.receiver,size_t(receiverBytes));
+        const bool lutHit=k.cmfB.buf&&k.cmfB.cap>=lutBytes&&k.curveSource.matches(r.luts,size_t(lutBytes));
+        if(!receiverHit)reuse=false;
+        if(!k.in.buf||k.in.cap<bytes||!k.out.buf||k.out.cap<bytes||
+           !state.normalized.buf||state.normalized.cap<bytes)reuse=false;
+        if(!c.ensureBuf(k.in,bytes)||!c.ensureBuf(k.out,bytes)||!c.ensureBuf(k.dyeB,receiverBytes)||!c.ensureBuf(k.cmfB,lutBytes))
+            return fail("buffer-allocation-failed");
+        PointwiseChainDiagnostics allocation;
+        if(!c.ensureResidentBuf(state.normalized,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            0,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,false,allocation))return fail("normalized-allocation-failed");
+        if(!receiverHit) {
+            std::memcpy(k.dyeB.mapped,r.receiver,size_t(receiverBytes));
+            k.tableSource.remember(r.receiver,size_t(receiverBytes));d.static_upload_bytes+=receiverBytes;
+            state.frameKey=0;
+        }
+        if(!lutHit) {
+            std::memcpy(k.cmfB.mapped,r.luts,size_t(lutBytes));
+            k.curveSource.remember(r.luts,size_t(lutBytes));d.static_upload_bytes+=lutBytes;
+        }
+        d.lut_cache_hit=lutHit;d.normalized_cache_hit=reuse;
+        // Both descriptor sets name the SAME normalized plane. There is no
+        // interstage readback, format conversion, staging copy or CPU loop.
+        VkBuffer buffers[2][4]={{k.in.buf,state.normalized.buf,k.dyeB.buf,k.cmfB.buf},
+                                {state.normalized.buf,k.out.buf,k.dyeB.buf,k.cmfB.buf}};
+        const VkDeviceSize sizes[4]={bytes,bytes,receiverBytes,lutBytes};
+        VkDescriptorBufferInfo infos[8];VkWriteDescriptorSet writes[8];
+        for(int pass=0;pass<2;++pass)for(int binding=0;binding<4;++binding) {
+            const int i=pass*4+binding;infos[i]={buffers[pass][binding],0,sizes[binding]};
+            writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet=pass?state.toneSet:k.dset;writes[i].dstBinding=binding;
+            writes[i].descriptorCount=1;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo=&infos[i];
+        }
+        vkUpdateDescriptorSets(c.device,8,writes,0,nullptr);
+        state.frameKey=0;state.pixels=0;
+        for(uint32_t base=0;base<r.count;base+=capacity) {
+            const uint32_t n=std::min(capacity,r.count-base);const size_t components=size_t(n)*3;
+            const VkDeviceSize sliceBytes=components*4;
+            auto start=std::chrono::steady_clock::now();
+            if(!reuse) {
+                auto* destination=static_cast<float*>(k.in.mapped);
+                const float* source=r.source+size_t(base)*3;
+                // Reject a non-finite frame, then let the CPU's documented NaN
+                // semantics handle it. Never rely on GLSL NaN clamp behavior.
+                for(size_t i=0;i<components;++i) {
+                    if(!std::isfinite(source[i]))return fail("nonfinite-input");
+                    destination[i]=source[i];
+                }
+                d.upload_bytes+=sliceBytes;
+            }
+            d.upload_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            if(vkResetCommandBuffer(k.cmd,0)!=VK_SUCCESS)return fail("reset-failed");
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if(vkBeginCommandBuffer(k.cmd,&begin)!=VK_SUCCESS)return fail("record-failed");
+            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            ready.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT;
+            ready.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT;
+            vkCmdPipelineBarrier(k.cmd,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&ready,0,nullptr,0,nullptr);
+            NegpyPush push=r.push;push.count=n;
+            vkCmdBindPipeline(k.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipe);
+            if(!reuse) {
+                if(r.source_normalized) {
+                    VkBufferCopy copy{0,0,sliceBytes};vkCmdCopyBuffer(k.cmd,k.in.buf,state.normalized.buf,1,&copy);
+                } else {
+                    push.op=0;
+                    vkCmdBindDescriptorSets(k.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pl,0,1,&k.dset,0,nullptr);
+                    vkCmdPushConstants(k.cmd,k.pl,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+                    vkCmdDispatch(k.cmd,(n+63)/64,1,1);++d.dispatches;
+                }
+                VkMemoryBarrier between{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                between.srcAccessMask=r.source_normalized?VK_ACCESS_TRANSFER_WRITE_BIT:VK_ACCESS_SHADER_WRITE_BIT;
+                between.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(k.cmd,r.source_normalized?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&between,0,nullptr,0,nullptr);
+            }
+            push.op=r.push.op==2?2:r.push.op==3?3:1;
+            vkCmdBindDescriptorSets(k.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pl,0,1,&state.toneSet,0,nullptr);
+            vkCmdPushConstants(k.cmd,k.pl,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+            vkCmdDispatch(k.cmd,(n+63)/64,1,1);++d.dispatches;
+            VkMemoryBarrier back{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            back.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;back.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(k.cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&back,0,nullptr,0,nullptr);
+            if(vkEndCommandBuffer(k.cmd)!=VK_SUCCESS)return fail("record-failed");
+            start=std::chrono::steady_clock::now();
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&k.cmd;
+            if(vkQueueSubmit(c.queue,1,&submit,k.fence)!=VK_SUCCESS ||
+               wait_render_fence(c.device,&k.fence)!=VK_SUCCESS || reset_render_fence(c.device,&k.fence)!=VK_SUCCESS)
+                return fail("dispatch-failed");
+            d.compute_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            start=std::chrono::steady_clock::now();
+            const auto* source=static_cast<const float*>(k.out.mapped);float* destination=r.output+size_t(base)*3;
+            for(size_t i=0;i<components;++i) {
+                if(!std::isfinite(source[i]))return fail("nonfinite-output");
+                destination[i]=source[i];
+            }
+            d.readback_bytes+=sliceBytes;
+            d.readback_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        }
+        if(cacheable){state.frameKey=r.frame_key;state.pixels=r.count;}
+        d.engaged=true;d.reason="gpu";
+        if(stage_timing_state().stage_suppression_depth==0) {
+            stage_timing_note_gpu_scan_add((r.count+capacity-1)/capacity,d.upload_ms,d.compute_ms,d.readback_ms,d.upload_bytes,d.readback_bytes);
+            stage_timing_note_gpu_submissions((r.count+capacity-1)/capacity);
+        }
+        return true;
+    } catch(...) {
+        // Includes cooperative cancellation after the fence reset. Do not
+        // leave partially recorded commands or a stale normalized-plane key.
+        try {
+            std::lock_guard<GpuMutex> lock(gpu_mutex());
+            if(g_ctx&&g_ctx->device){vkDeviceWaitIdle(g_ctx->device);g_ctx->destroyNegpy();}
+        }catch(...){}
+        d.engaged=false;d.reason="exception";return false;
+    }
 }
 
 uint64_t scoped_reclaim_count() { return g_scoped_reclaims.load(std::memory_order_relaxed); }
