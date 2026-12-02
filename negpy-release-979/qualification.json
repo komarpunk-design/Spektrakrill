@@ -1,0 +1,104 @@
+{
+  "version": "9.79",
+  "version_code": 149,
+  "source_commit": "b2dfcd2d0546153b158373786cbe28926f05c326",
+  "source_branch": "feat/negpy-scanners",
+  "apk": "Spektrafilm-v9.79.0.apk",
+  "bytes": 44830954,
+  "sha256": "0f964579e9e4063346ad19b3d1f07b71ea21d12e4f79adb438bbf1774327a64f",
+  "signer_sha256": "0ed17610263140960df25e4b543f7ece93a4d736abb16c2f397ba934a9c7ee5b",
+  "same_signer_as_9_78": true,
+  "zip_crc_verified": true,
+  "zip_alignment_16kb_verified": true,
+  "elf_alignment": {
+    "lib/arm64-v8a/libLiteRt.so": 16384,
+    "lib/arm64-v8a/libandroidx.graphics.path.so": 16384,
+    "lib/arm64-v8a/libc++_shared.so": 16384,
+    "lib/arm64-v8a/libdatastore_shared_counter.so": 16384,
+    "lib/arm64-v8a/liblitert_jni.so": 16384,
+    "lib/arm64-v8a/libsfpng.so": 16384,
+    "lib/arm64-v8a/libsfraw.so": 16384,
+    "lib/arm64-v8a/libsftiff.so": 16384,
+    "lib/arm64-v8a/libspektra.so": 16384
+  },
+  "android_tests": {
+    "tests": 48,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": [
+      {
+        "name": "com.spectrafilm.app.ScanWorkspaceUiTest",
+        "tests": "16",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:27.127Z",
+        "hostname": "74b7069e6518",
+        "time": "4.715"
+      },
+      {
+        "name": "com.spectrafilm.app.NikonScannerUiTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:17.229Z",
+        "hostname": "74b7069e6518",
+        "time": "1.571"
+      },
+      {
+        "name": "com.spectrafilm.app.NegPyScannerTest",
+        "tests": "2",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:45:52.967Z",
+        "hostname": "74b7069e6518",
+        "time": "24.253"
+      },
+      {
+        "name": "com.spectrafilm.app.NoritsuFactoryTest",
+        "tests": "9",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:18.817Z",
+        "hostname": "74b7069e6518",
+        "time": "7.378"
+      },
+      {
+        "name": "com.spectrafilm.app.NoritsuFactoryUiTest",
+        "tests": "1",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:26.200Z",
+        "hostname": "74b7069e6518",
+        "time": "0.442"
+      },
+      {
+        "name": "com.spectrafilm.app.ScanWorkspaceStateTest",
+        "tests": "13",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:26.874Z",
+        "hostname": "74b7069e6518",
+        "time": "0.246"
+      },
+      {
+        "name": "com.spectrafilm.app.NoritsuJobTest",
+        "tests": "5",
+        "skipped": "0",
+        "failures": "0",
+        "errors": "0",
+        "timestamp": "2026-12-02T08:46:26.646Z",
+        "hostname": "74b7069e6518",
+        "time": "0.222"
+      }
+    ]
+  },
+  "engine_checks": 153,
+  "hardware_device_tested": false
+}

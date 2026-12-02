@@ -1,0 +1,38 @@
+{
+  "Spektrafilm-v9.79.0.apk": {
+    "bytes": 44830954,
+    "sha256": "0f964579e9e4063346ad19b3d1f07b71ea21d12e4f79adb438bbf1774327a64f"
+  },
+  "Spektrafilm-v9.79.0-source.zip": {
+    "bytes": 48687893,
+    "sha256": "d6b12328d3ea2585e5741b7e99194c0947e976d4aa28781354cb8e64184d2f11"
+  },
+  "Spektrafilm-v9.79.0.patch": {
+    "bytes": 8971139,
+    "sha256": "c0b345b371b479d628fd28ee6cf38d1d7754b1379792b3632694e52f6547072b"
+  },
+  "Spektrafilm-v9.79.0-evidence.zip": {
+    "bytes": 3026984,
+    "sha256": "b2c4be666d039cdac04fa8ec4d7580aea911e58ce2b884b1fb3a7663e8bd53a2"
+  },
+  "NegPy-95003af-source.tar.gz": {
+    "bytes": 8730622,
+    "sha256": "1c833a05ee7eb3d8887261fb594488fba5607adb96b01806d420d31d51488504"
+  },
+  "REPORT.md": {
+    "bytes": 12409,
+    "sha256": "06280e0e1a968c094922c6dfb5af1a7d7850ef571436cb1842505bf9f3e11444"
+  },
+  "NEGPY_SCANNERS.md": {
+    "bytes": 11523,
+    "sha256": "be3e82a5be8a8f3bc0bde249d9fa9da756fad8629d19e6e8f9966a1190e017fe"
+  },
+  "qualification.json": {
+    "bytes": 3036,
+    "sha256": "5aa828a848d191a82cbff00dd83d811a75d11db27d077f3861d7081d1cb2e33d"
+  },
+  "SHA256SUMS": {
+    "bytes": 717,
+    "sha256": "2d66da7d0bc55ac48462edd26fa95de3dcae7fb81c837d82b66c7a567eb1027a"
+  }
+}
