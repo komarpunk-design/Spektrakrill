@@ -399,8 +399,8 @@ internal suspend fun frameScannerContext(e: SpektraEngine, full: LinearImage, pa
     val root=org.json.JSONObject(params.experimentalJson.ifBlank{"{}"})
     val output=root.optJSONObject("outputModel") ?: return null
     val mode=output.optString("mode","paper")
-    if(mode !in listOf("nikon-scan","noritsu-ls600","lab-scan","auto-levels"))return null
-    if(output.optBoolean("noritsuJobEnabled",false))return null
+    if(mode !in NEGPY_SCANNER_MODES + listOf("nikon-scan","noritsu-ls600","lab-scan","auto-levels"))return null
+    if(mode=="noritsu-ls600" && output.optBoolean("noritsuJobEnabled",false))return null
     if(mode!="auto-levels" && !output.optBoolean("autoSetup",true))return null
     val key=params.toString()
     synchronized(ScannerFrameCache){

@@ -50,6 +50,7 @@ add_library(spektra SHARED
         io/npy_lut.cpp                       # .npy / .lut binary loaders (M3)
         # Model (photographic math):
         model/receiver_acceleration.cpp
+        model/negpy_scanner.cpp
         model/noritsu_advanced.cpp
         model/noritsu_factory.cpp
         model/noritsu_operators.cpp
@@ -89,6 +90,9 @@ add_library(spektra SHARED
         runtime/stages/autoexposure.cpp      # center-weighted metering -> EV gain (M7)
         gpu/vulkan_compute.cpp               # OPT-IN Vulkan compute fast-path (stub unless SPK_ENABLE_VULKAN)
 )
+
+# Match NegPy's scalar/f64 expression order around float32 buffers and LUT deltas.
+set_source_files_properties(model/negpy_scanner.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 
 target_include_directories(spektra PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 

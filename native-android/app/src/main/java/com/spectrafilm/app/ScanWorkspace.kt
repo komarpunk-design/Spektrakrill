@@ -11,7 +11,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
-internal val SCAN_RECEIVER_MODES = listOf("lab-scan", "noritsu-ls600", "digital", "auto-levels", "nikon-scan")
+internal val NEGPY_SCANNER_MODES = listOf("negpy-frontier", "negpy-nikon-ls5000", "negpy-pakon")
+internal val SCAN_RECEIVER_MODES = NEGPY_SCANNER_MODES + listOf("lab-scan", "noritsu-ls600", "digital", "auto-levels", "nikon-scan")
 internal val NORITSU_GRADATION_KEYS = listOf("noritsuGamma", "noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
 internal val NORITSU_INTEGER_KEYS = setOf("noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
 internal val NORITSU_COLOUR_KEYS = listOf("noritsuSaturation", "noritsuRed", "noritsuGreen", "noritsuBlue")
@@ -116,6 +117,7 @@ internal fun ScanWorkspace(s: ParamsState) {
     val workflow = s.labString("workflow", "normal")
     val mode = s.labString("outputModel.mode", "paper")
     val noritsu = mode == "noritsu-ls600"
+    val negpy = mode in NEGPY_SCANNER_MODES
     val profileActive = noritsu && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
     val monochrome = stock?.optBoolean("monochrome") == true
     val automatic = s.labValue("outputModel.autoSetup") as? Boolean ?: true
@@ -124,6 +126,9 @@ internal fun ScanWorkspace(s: ParamsState) {
         "lab-scan" to "Lab Scan · характер минилаба",
         "noritsu-ls600" to "Noritsu LS-600 · реконструкция",
         "nikon-scan" to "Nikon Scan · модель v2 (эксперимент)",
+        "negpy-frontier" to "Fujifilm Frontier 350/370 · NegPy",
+        "negpy-nikon-ls5000" to "Nikon Coolscan LS-5000 · Nikon Scan 4 / NegPy",
+        "negpy-pakon" to "Kodak Pakon · RGBScan / NegPy",
         "digital" to "Digital Reference · фиксированный",
         "auto-levels" to "Auto Levels · автоподбор кадра",
     )
@@ -162,15 +167,24 @@ internal fun ScanWorkspace(s: ParamsState) {
         Dropdown("Режим сканирования", mode, modes.map { it.first }, { key -> modes.first { it.first == key }.second }, { s.chooseScanReceiver(it) })
         ScanSlider(s, "exposure", "Яркость скана · EV")
         if (profileActive) LabNote("Используется цветовой тракт задания. Старый автоподбор адаптера сохранён, но не применяется. EV и CMY здесь работают после выхода из профильного RGB.")
-        else if (mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
-            SwitchRow(if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
-                if(mode=="nikon-scan")"Подбор общей яркости виртуального скана. Баланс каналов согласован с выбранной плёнкой; оценка RGB-усилений для реального Coolscan к виртуальному входу не применяется."
+        else if (negpy || mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
+            SwitchRow(if (negpy) "Автоэкспозиция NegPy" else if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
+                if(negpy)"Мера по детализированным участкам: отсечение 5%, среднее и середина диапазона; сила 20%, ограничение ±0,12. Один опорный контекст для предпросмотра, лупы и полного экспорта. Баланс виртуального негатива задан нейтральной шкалой выбранной плёнки."
+                else if(mode=="nikon-scan")"Подбор общей яркости виртуального скана. Баланс каналов согласован с выбранной плёнкой; оценка RGB-усилений для реального Coolscan к виртуальному входу не применяется."
                 else if (noritsu) "Медиана и запас светов. Выключите для серии; автоэкспозиция камеры независима."
                 else if (automatic) "Подбор плотности и контраста для каждого кадра. Выключите для серии."
                 else "Фиксированный сканер для серии. Автоэкспозиция камеры настраивается независимо.")
         } else if(mode!="nikon-scan")LabNote(if (noritsu && monochrome) "Для ч/б сейчас работает Digital Reference: восстановлены только цветные таблицы NEGA135. Автоподбор Noritsu не применяется."
             else if (mode == "digital") "Фиксированный нейтральный приёмник. Автоподбора и характера минилаба здесь нет; ручные поправки ниже работают."
             else "Автоподбор включён в этом режиме всегда. Для фиксированной серии выберите Digital Reference или выключите автоподбор в Lab Scan.")
+        if(negpy) ScanGroup("negpy-info", "О модели NegPy", false) {
+            LabNote(when(mode){
+                "negpy-frontier"->"Оригинальная таблица NegPy из Frontier 350/370 A1 v7.6: Pass1, ColorData и тональная модель. Сглаживание цветности заводского куба выполнено автором NegPy, а не SpektraFilm."
+                "negpy-nikon-ls5000"->"Оригинальная таблица NegPy из двух стадий CML4 Nikon Scan 4 для LS-5000: CIELAB, кривые и преобразование в линейный Adobe RGB. Прежняя модель Nikonlook-v2 сохранена отдельно."
+                else->"Оригинальный RGBScan.icc, запечённый автором NegPy. Это доступный профиль цветопередачи Pakon, а не восстановление электроники или полного программного обеспечения сканера."
+            })
+            LabNote("Без фотобумаги и кривой Lab Scan. Тетраэдральная интерполяция, тональная кривая, компенсация чёрной точки — NegPy 95003af. Виртуальный спектральный вход и калибровка по плёнке — адаптация SpektraFilm; не измеренные спектральные характеристики аппаратуры. Для ч/б используется нейтральная тональная модель NegPy без цветного профиля.")
+        }
         if(mode=="nikon-scan")LabNote(if(monochrome)"Для ч/б применяется нейтральный Digital Reference: модель Nikon обучена на цветном негативе." else "Открытая модель Nikonlook-v2: матрица и поканальные кривые; вход согласован с выбранной плёнкой по всей нейтральной тоновой шкале, включая тени и света. Вход виртуальной плёнки — адаптация Spektrafilm, не измеренный сенсор Coolscan. Не точная копия Nikon Scan и не управление физическим сканером. Автоэкспозиция меняет только общую яркость.")
         if (noritsu) {
             LabNote("Частичная реконструкция LS-600: таблицы Noritsu; приёмник и автоподбор — наша адаптация.")
@@ -179,6 +193,7 @@ internal fun ScanWorkspace(s: ParamsState) {
         if (noritsu && !monochrome) ScanGroup("noritsu-job", "Профильные стадии Noritsu", NORITSU_JOB_KEYS.any { s.scanValueChanged(it) }) { NoritsuJobControls(s) }
         ScanGroup("tone", "Тон и уровни", toneKeys.any { s.scanValueChanged(it) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if(negpy)LabNote("Контраст меняет наклон оригинальной кривой NegPy через ISO-R (115 / значение, диапазон 50–180). Чёрная и белая точки — отдельная ручная коррекция после таблицы. Дополнительная кривая Lab Scan не применяется.")
                 toneKeys.forEach { ScanSlider(s, it) }
                 TextButton(onClick = { s.clearScanValues(toneKeys) }) { Text("Сбросить тон и уровни") }
             }
@@ -238,7 +253,7 @@ internal fun ScanWorkspace(s: ParamsState) {
             LabNote("FilmLUT и CommonCalcPara NEGA135 взяты из открытого noritsu-tool (MIT). Согласование с виртуальной плёнкой, нормализация и автоподбор — Spektrafilm Lab. Полный OEM-тракт и ICE не восстановлены; точное совпадение с физическим LS-600 не проверено. Таблицы предназначены для цветного негатива. Градация и U/O перенесены из make_nega_tone2 / make_gamma_curve2; RGB, гамма и насыщенность — из render.py того же проекта. Для операторской градации используется нейтральная кривая, а не калибровка аппаратного задания.")
         }
         LabNote("Нажмите число для точного ввода; двойное нажатие сбрасывает изменённое значение.")
-        if (mode != "lab-scan" && (s.scanValueChanged("look") || (!noritsu && s.scanValueChanged("autoSetup"))))
+        if (mode != "lab-scan" && (s.scanValueChanged("look") || (!noritsu && !negpy && s.scanValueChanged("autoSetup"))))
             LabNote("Сохранены отдельные настройки Lab Scan. Они возобновятся при возврате в этот режим.")
         OutlinedButton(onClick = { s.resetScanCorrections() }, enabled = s.scanCorrectionsChanged(), modifier = Modifier.fillMaxWidth()) {
             Text("Сбросить поправки скана")

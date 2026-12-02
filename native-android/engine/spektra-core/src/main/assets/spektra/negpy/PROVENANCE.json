@@ -1,0 +1,116 @@
+{
+  "upstream": "https://github.com/marcinz606/NegPy",
+  "commit": "95003af8f82a1f9e2fc284b3456f0b4cbff2e667",
+  "license": "GPL-3.0-only",
+  "profiles": {
+    "frontier": {
+      "file": "frontier.npz",
+      "sha256": "bde3fcf411c2ec92ad2ca7d38db65c8eb4865426f261638890fed5efa412fd21",
+      "node_sha256": "fcdd8b6084355ccb5a9d52823600e826e29082deb64da656a5db975139f6b81f",
+      "source": "Fujifilm Frontier 350/370 file output (A1 v7.6 tables)",
+      "shape": [
+        33,
+        33,
+        33,
+        3
+      ],
+      "e_max": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "parameters": [
+        3.0,
+        2.52,
+        1.21,
+        3.53,
+        0.25,
+        2.0,
+        0.32387023465616627,
+        3.472434782608696,
+        0.0030278091645878757,
+        1.1475
+      ]
+    },
+    "nikon_scan": {
+      "file": "nikon_scan.npz",
+      "sha256": "88bc0a2e1c2d9bed58b883421f94e16ebfca08e7d2691007f195e80e5ccfa51f",
+      "node_sha256": "8ba69a552bc36e43fb066fa34ef19a3f9b875b6833358a1d8b9cec750bb03647",
+      "source": "Nikon Scan 4 color management, LS-5000 color negative (CML4 tables)",
+      "shape": [
+        33,
+        33,
+        33,
+        3
+      ],
+      "e_max": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "parameters": [
+        3.0,
+        2.72,
+        1.22,
+        4.72,
+        -0.21,
+        1.28,
+        0.33061675830171283,
+        4.629913043478261,
+        0.0019060061387616795,
+        1.1475
+      ]
+    },
+    "pakon": {
+      "file": "pakon.npz",
+      "sha256": "fa67fb2725fc77f99ff14841b220df3590a4319686210e6b7dd71bf6cf2b24ea",
+      "node_sha256": "89040d2e26ec715f3ee69babcbde6b04e8161c9017c0d4915ee4c7af2d209999",
+      "source": "Pakon spac unblended toe g22",
+      "shape": [
+        33,
+        33,
+        33,
+        3
+      ],
+      "e_max": [
+        2.299999952316284,
+        2.299999952316284,
+        2.299999952316284
+      ],
+      "parameters": [
+        2.299999952316284,
+        2.3,
+        3.0,
+        6.0,
+        0.05,
+        0.6,
+        0.7128911262652188,
+        2.8936956521739132,
+        0.005011873355271062,
+        1.1475
+      ]
+    }
+  },
+  "upstream_file_sha256": {
+    "scripts/build_print_luts.py": "5b003ffa8e8178692fbc1483af91faf0ae5b7e2520078b87abdafd16cf03e424",
+    "negpy/features/exposure/logic.py": "d3d052d18868916eda9c1195cb2b6094a7e531a4f0e65d83219d9e045f661bbd",
+    "negpy/features/exposure/papers.py": "4c0e7f71629fe1b14b9dd9667d915a4fd603e7165ea7265f0cba8978aaf2b6e6",
+    "negpy/features/exposure/models.py": "55a94ab8edfd91c83008ce9714fa1ccb7cdc9c0486d1f8ed99b2e3bc7ffe38e4",
+    "negpy/features/exposure/normalization.py": "97f5099e910ed106f12bfc6e77ea36d8b94effea5a77bfef5481c2b4a39dbd63",
+    "negpy/features/exposure/print_lut.py": "53c67532a6f1bc1c687996399b8b96755806d7c7a3f20fd8d1f22576d05b3d01",
+    "negpy_core/src/print_curve.rs": "29c3a84951b93a5b5bca3f6bebfadbdff15d0a50cd375b443b88f8921abeadc5",
+    "negpy_core/src/meter.rs": "b85ee0bd3f34116f12cb6297393801012c6a1203a497d0682057cfbe874ff422",
+    "negpy_core/src/stats.rs": "5eb7c8c35109bd6905074bd93bf82d273ba3eedadec89fd993d171b8b3aad768",
+    "negpy/features/exposure/print_luts/frontier.npz": "bde3fcf411c2ec92ad2ca7d38db65c8eb4865426f261638890fed5efa412fd21",
+    "negpy/features/exposure/print_luts/nikon_scan.npz": "88bc0a2e1c2d9bed58b883421f94e16ebfca08e7d2691007f195e80e5ccfa51f",
+    "negpy/features/exposure/print_luts/pakon.npz": "fa67fb2725fc77f99ff14841b220df3590a4319686210e6b7dd71bf6cf2b24ea",
+    "tests/fixtures/RGBScan.icc": "e3dca74791572ebae9155f9c7738160e5dd290151aff5d40f5bedfdc5adb1279",
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "NOTICE.md": "216ec2e58cf8a008838030c183acc86cf8a4ffbf7e6d6465ddd847f9aac4f32c"
+  },
+  "pakon_icc": {
+    "file": "RGBScan.icc",
+    "copyright": "No copyright, public domain",
+    "sha256": "e3dca74791572ebae9155f9c7738160e5dd290151aff5d40f5bedfdc5adb1279"
+  }
+}

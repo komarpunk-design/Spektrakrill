@@ -12,6 +12,7 @@
 #include "model/noritsu_advanced.h"
 #include "model/noritsu_job_input.h"
 #include "model/nikon_scan.h"
+#include "model/negpy_scanner.h"
 #include "model/nikon_virtual_calibration.h"
 #include "model/receiver_acceleration.h"
 #include "runtime/stage_timer.h"
@@ -47,7 +48,7 @@ inline RGB finish(RGB rgb,double strength=1,bool chromatic=true,double floor=0){
 inline thread_local double* frame_context_capture=nullptr;
 struct Params {double frameScale=std::nan(""),frameShift=std::nan("");std::string mode="paper";bool automatic=true;double exposure=0,look=1;RGB keys={0,0,0};double contrast=1,black=0,white=1;noritsu::Controls noritsu;bool jobEnabled=false,local=false,sharp=false,hue=false,jobNormalize=false;std::shared_ptr<const noritsu::advanced::Job> job;};
 inline Params read_params_uncached(const char* text){Params p;if(!text||!*text)return p;auto j=parse_lab_json(text);if(j->has("workflow")){auto route=j->at("workflow").as_string();if(route=="negative-clear"||route=="negative-print")return p;}if(!j->has("outputModel"))return p;auto& o=j->at("outputModel");if(!o.is_object())return p;
- if(o.has("mode")){auto s=o.at("mode").as_string();if(s!="paper"&&s!="negative"&&s!="digital"&&s!="auto-levels"&&s!="lab-scan"&&s!="noritsu-ls600"&&s!="nikon-scan")throw std::runtime_error("Unknown output model");p.mode=s;}
+ if(o.has("mode")){auto s=o.at("mode").as_string();if(s!="paper"&&s!="negative"&&s!="digital"&&s!="auto-levels"&&s!="lab-scan"&&s!="noritsu-ls600"&&s!="nikon-scan"&&!negpy::is_mode(s))throw std::runtime_error("Unknown output model");p.mode=s;}
  auto num=[&](const char* key,double fallback,double low,double high){if(!o.has(key))return fallback;double v=o.at(key).as_number();if(!std::isfinite(v))throw std::runtime_error("Nonfinite output control");return clamp(v,low,high);};
  p.exposure=num("exposure",0,-6,6);p.look=num("look",1,0,1);p.keys={num("cyan",0,-1,1),num("magenta",0,-1,1),num("yellow",0,-1,1)};if(o.has("autoSetup")&&o.at("autoSetup").type==json::Type::Bool)p.automatic=o.at("autoSetup").boolean;
  p.frameScale=num("frameScale",std::nan(""),0,8);p.frameShift=num("frameShift",std::nan(""),-16,16);
@@ -94,6 +95,13 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
  if(p.mode=="paper"||p.mode=="negative"||f.is_positive())return false;
  ScopedStage receiverTiming(STG_SCAN);
  int count=w*h,n=f.n_samples;if(n<1)return false;
+ if(negpy::is_mode(p.mode)){
+  negpy::Options options;options.automatic=p.automatic;options.anchor=p.frameShift;options.exposure=p.exposure;options.keys=p.keys;
+  options.contrast=p.contrast;options.black=p.black;options.white=p.white;options.color_space=cs;options.encoded=encoded;
+  options.blur=blur;options.usm_sigma=usmSigma;options.usm_amount=usmAmount;options.gamut=gamut;options.knee=knee;options.limit=limit;options.power=power;
+  double anchor=negpy::scan(f,nominal,p.mode,density,w,h,result,options);
+  if(frame_context_capture){frame_context_capture[0]=1;frame_context_capture[1]=anchor;}return true;
+ }
  const bool useNoritsu=p.mode=="noritsu-ls600"&&!f.monochrome;
  std::vector<RGB> bands(n);double centers[]={630,545,465},widths[]={8.5,14,9.5};RGB sums={0,0,0};
  for(int i=0;i<n;i++)for(int c=0;c<3;c++){double value=std::exp(-.5*std::pow((f.wavelengths[i]-centers[c])/widths[c],2));if(!std::isfinite(f.base_density[i])||!std::isfinite(f.channel_density[i*3])||!std::isfinite(f.channel_density[i*3+1])||!std::isfinite(f.channel_density[i*3+2]))value=0;bands[i][c]=value;sums[c]+=value;}

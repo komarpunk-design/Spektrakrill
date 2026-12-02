@@ -2469,7 +2469,8 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     std::unique_ptr<spk::NegativeViewing> negative_viewing;
     try {
         film = load_engine_profile(eng, p->film_profile);
-        if(spk::outputs::read_params(p->experimental_json).mode=="nikon-scan"&&!film.monochrome&&!film.is_positive())nikon_nominal=std::make_unique<spk::Profile>(film);
+        const auto receiver_mode=spk::outputs::read_params(p->experimental_json).mode;
+        if(((receiver_mode=="nikon-scan"&&!film.monochrome)||spk::negpy::is_mode(receiver_mode))&&!film.is_positive())nikon_nominal=std::make_unique<spk::Profile>(film);
         spk::prepare_experimental_profile(film, p->experimental_json, true, p->density_curve_gamma);
         negative=spk::negative_settings(p->experimental_json);
         if(!p->use_scanner_lut)negative.use_lut=false;
@@ -4180,7 +4181,19 @@ int band_print_margin_rows(const spk_params* p) {
 BandPlan plan_band_render(const spk_image* in, const spk_params* p) {
     BandPlan plan;
     // Lab calibration, guided Prep and output auto-levels require whole-frame statistics.
-    if (p->experimental_json && p->experimental_json[0]) return plan;
+    if (p->experimental_json && p->experimental_json[0]) {
+        // A pure NegPy receiver has only pointwise stages after its ONE pinned
+        // frame meter (prepare_negpy_frame). Other Lab tools retain their
+        // existing whole-frame requirements; never assume they are tile-safe.
+        bool pure_negpy=p->scan_film&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
+        const auto root=spk::parse_lab_json(p->experimental_json);
+        for(const auto& item:root->object) {
+            if(item.first=="outputModel")continue;
+            if(item.first=="workflow"&&item.second->as_string()=="normal")continue;
+            pure_negpy=false;
+        }
+        if(!pure_negpy)return plan;
+    }
     // Invalid geometry (a NaN or out-of-range crop, a bad upscale) never bands:
     // the whole-frame route rejects it with SPK_ERR_BAD_ARGS, and crop_box must
     // not see unchecked values.
@@ -5076,6 +5089,20 @@ uint64_t spk_band_diffusion_prepasses(void) {
     return g_diffusion_prepasses.load(std::memory_order_relaxed);
 }
 
+// A NegPy frame's one exposure anchor is measured before preview reduction or
+// export banding. No per-band auto exposure, and no change to legacy receivers.
+static spk_status prepare_negpy_frame(spk_engine* eng,const spk_image* in,const spk_params* p,spk_cancel_check cancel,void* user) {
+    try {
+        const auto receiver=spk::outputs::read_params(p->experimental_json);
+        if(p->scan_film&&spk::negpy::is_mode(receiver.mode)&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor)&&!spk::outputs::frame_context_capture){
+            double context[2];const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
+            if(status!=SPK_OK)return status;spk::negpy::frame_anchor=context[1];
+        }
+        return SPK_OK;
+    } catch(const std::bad_alloc&){return SPK_ERR_OOM;}
+      catch(const std::exception& e){set_last_error_message(e.what());return SPK_ERR_BAD_ARGS;}
+}
+
 spk_status spk_simulate(spk_engine* eng, const spk_image* in, const spk_params* p,
                         spk_image* out) {
     return spk_simulate_cancellable(eng, in, p, out, nullptr, nullptr);
@@ -5100,6 +5127,10 @@ spk_status spk_simulate_cancellable(spk_engine* eng, const spk_image* in,
     if (cancellation_requested(cancel, cancel_user_data)) {
         return timing.finish(SPK_ERR_CANCELLED);
     }
+    spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
+    const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
+    if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
+
     // EXPERIMENTAL GPU export latch (#149 option B, #154). gpu_export routes the
     // scan stage through the GPU on export, gated by scan()'s self-check + CPU
     // fallback. Only SETS the internal latch (never clears), so a preview
@@ -5177,6 +5208,10 @@ spk_status spk_simulate_preview_cancellable(spk_engine* eng, const spk_image* in
     if (cancellation_requested(cancel, cancel_user_data)) {
         return timing.finish(SPK_ERR_CANCELLED);
     }
+    spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
+    const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
+    if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
+
     // Do not pin this preview to the big cluster. On several 2024–2026 SoCs the
     // prime core's max frequency sits far enough above the performance cluster
     // that the 0.80 cutoff keeps only the prime core, and the whole frame then
@@ -5333,7 +5368,7 @@ spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image
     if(cancellation_requested(cancel,user))return SPK_ERR_CANCELLED;
     if(!eng||!p||!out||!valid_rgb_shape(in))return SPK_ERR_BAD_ARGS;
     out[0]=1;out[1]=0;
-    const int longest=std::max(in->width,in->height),edge=std::clamp(p->preview_max_size,64,2048);
+    const int longest=std::max(in->width,in->height),edge=spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode)?1024:std::clamp(p->preview_max_size,64,2048);
     spk_image sample=*in;std::vector<float> pixels;
     if(longest>edge){const double scale=double(edge)/longest;sample.width=std::max(1,int(std::lround(in->width*scale)));sample.height=std::max(1,int(std::lround(in->height*scale)));downscale_bilinear(in->data,in->width,in->height,sample.width,sample.height,&pixels);sample.data=pixels.data();}
     struct Capture {double* old=spk::outputs::frame_context_capture;Capture(double* p){spk::outputs::frame_context_capture=p;}~Capture(){spk::outputs::frame_context_capture=old;}} capture(out);

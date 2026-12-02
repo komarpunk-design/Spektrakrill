@@ -86,7 +86,7 @@ internal fun labParameterBuckets(group:String,values:List<JSONObject>):List<Pair
     LabGroup(s,"transport")
 }
 @Composable internal fun LabOutputSection(s: ParamsState) {
-    LabChoice(s,"outputModel.mode","Получение изображения",listOf("paper" to "Фотобумага / кинопозитив","digital" to "Digital Reference · нейтральный позитив","auto-levels" to "Auto Levels · автоматический позитив","lab-scan" to "Lab Scan · минилаб","noritsu-ls600" to "Noritsu LS-600 · реконструкция","nikon-scan" to "Nikon Scan · модель v2 (эксперимент)","negative" to "Негатив на просвет"),"paper")
+    LabChoice(s,"outputModel.mode","Получение изображения",listOf("paper" to "Фотобумага / кинопозитив","digital" to "Digital Reference · нейтральный позитив","auto-levels" to "Auto Levels · автоматический позитив","lab-scan" to "Lab Scan · минилаб","noritsu-ls600" to "Noritsu LS-600 · реконструкция","nikon-scan" to "Nikon Scan · модель v2 (эксперимент)","negpy-frontier" to "Fujifilm Frontier 350/370 · NegPy","negpy-nikon-ls5000" to "Nikon Coolscan LS-5000 · NegPy","negpy-pakon" to "Kodak Pakon · RGBScan / NegPy","negative" to "Негатив на просвет"),"paper")
     val mode=s.labString("outputModel.mode","paper")
     if(mode=="paper" || LocalParameterSearch.current?.path=="output.scanFilm") {
         SwitchRow(stringResource(R.string.native_spectral_scan),s.scanFilm,{s.scanFilm=it},"Исходный режим приложения: получить позитив плёнки без виртуальной фотобумаги. Digital Reference / Lab Scan выбираются отдельно в списке выше.",parameterPath="output.scanFilm")
