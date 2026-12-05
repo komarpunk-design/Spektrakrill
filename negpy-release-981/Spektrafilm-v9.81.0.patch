@@ -1,0 +1,528 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index ad9932b..83f867e 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 150
+-        versionName = "9.80"
++        versionCode = 151
++        versionName = "9.81"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EditorResetAction.kt b/native-android/app/src/main/java/com/spectrafilm/app/EditorResetAction.kt
+new file mode 100644
+index 0000000..0ba37dc
+--- /dev/null
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EditorResetAction.kt
+@@ -0,0 +1,33 @@
++/* Spektrafilm — discoverable, undoable processing reset. GPLv3. */
++package com.spectrafilm.app
++
++import androidx.compose.foundation.layout.*
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++
++/** A labelled action below the toolbar, available from every photographic stage. */
++@Composable
++internal fun EditorResetAction(enabled: Boolean, onReset: () -> Unit) {
++    var confirm by remember { mutableStateOf(false) }
++    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
++        TextButton(onClick = { confirm = true }, enabled = enabled) {
++            Text(stringResource(R.string.editor_reset_processing))
++        }
++    }
++    if (confirm) AlertDialog(
++        onDismissRequest = { confirm = false },
++        title = { Text(stringResource(R.string.editor_reset_processing)) },
++        text = { Text(stringResource(R.string.editor_reset_processing_body)) },
++        confirmButton = {
++            TextButton(enabled = enabled, onClick = { confirm = false; onReset() }) {
++                Text(stringResource(R.string.editor_reset_processing_confirm))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.editor_cancel)) }
++        },
++    )
++}
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EditorScreen.kt b/native-android/app/src/main/java/com/spectrafilm/app/EditorScreen.kt
+index c6c4a14..3431e2d 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/EditorScreen.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EditorScreen.kt
+@@ -1303,7 +1303,8 @@ internal fun EditorScreen(
+         acceptDrop = acceptDrop,
+         onDropImage = { onImageDrop(it) },
+         topBar = { wide ->
+-            if (!viewerUi.chromeHidden) EditorTopBar(
++            if (!viewerUi.chromeHidden) Column {
++            EditorTopBar(
+                 canUndo = editHistory.canUndo || cropDraft?.touched == true,
+                 canRedo = editHistory.canRedo && cropDraft?.touched != true,
+                 onUndo = { doUndo() },
+@@ -1371,6 +1372,23 @@ internal fun EditorScreen(
+                 exportSaved = exportDone,
+                 onShare = { closeCrop(); requestShare() },
+             )
++            key(sourceUri) {
++                EditorResetAction(enabled = recipeReady && !exportInFlight) {
++                    closeCrop()
++                    if (session.resetProcessing(settings, profiles)) {
++                        presetVm.onAction(PresetAction.ClearAmount)
++                        presetVm.onAction(PresetAction.Select(""))
++                        liveCursorMutated = true
++                        previewTick++
++                        status = ctx.getString(R.string.editor_reset_processing_done)
++                        scope.launch {
++                            snackbarHost.currentSnackbarData?.dismiss()
++                            snackbarHost.showSnackbar(ctx.getString(R.string.editor_reset_processing_done))
++                        }
++                    }
++                }
++            }
++            }
+         },
+         body = { wide, foldingFeature ->
+             EditorBody(
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EditorSidePanels.kt b/native-android/app/src/main/java/com/spectrafilm/app/EditorSidePanels.kt
+index dc821cd..61b333f 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/EditorSidePanels.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EditorSidePanels.kt
+@@ -180,7 +180,7 @@ internal fun SourcePanel(
+             onClick = { confirmReset = true },
+             modifier = Modifier.fillMaxWidth(),
+         ) {
+-            Text(stringResource(R.string.editor_source_reset_edits))
++            Text(stringResource(R.string.editor_clear_saved_recipe))
+         }
+         if (confirmReset) {
+             AlertDialog(
+@@ -191,7 +191,7 @@ internal fun SourcePanel(
+                     TextButton(
+                         onClick = { confirmReset = false; onResetEdits() },
+                     ) {
+-                        Text(stringResource(R.string.editor_source_reset_edits))
++                        Text(stringResource(R.string.editor_clear_saved_recipe))
+                     }
+                 },
+                 dismissButton = {
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EditorViewModel.kt b/native-android/app/src/main/java/com/spectrafilm/app/EditorViewModel.kt
+index db15c39..2350576 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/EditorViewModel.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EditorViewModel.kt
+@@ -212,6 +212,22 @@ internal class EditorSession(
+         committedSnapshot.value = snap
+     }
+ 
++    /** Reset every processing field as one immediately undoable edit, including an unsettled drag. */
++    fun resetProcessing(settings: AppSettings, profiles: List<String>): Boolean {
++        // Flush the live edit first: otherwise undoing the reset and then an
++        // unsettled slider would skip its previous committed value.
++        settle()
++        val before = snapshot()
++        Recipes.resetToDefaults(params, settings, profiles)
++        rotation.value = SourceRotation.NONE
++        val after = snapshot()
++        if (after == before) return false
++        history.push(before)
++        committedSnapshot.value = after
++        restoring.value = true
++        return true
++    }
++
+     /** One undo step: restores and returns the target, or null when there is nothing to undo. */
+     fun undo(): EditSnapshot? = history.undo(snapshot())?.also(::restore)
+ 
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EngineHolder.kt b/native-android/app/src/main/java/com/spectrafilm/app/EngineHolder.kt
+index 216a7ab..9280542 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/EngineHolder.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EngineHolder.kt
+@@ -11,8 +11,7 @@ import com.spectrafilm.engine.SpektraEngine
+ /**
+  * Process-scoped owner of the single native [SpektraEngine].
+  *
+- * The engine is immutable after construction — it only holds read-only bundled
+- * profiles + LUTs, and its `simulate` path has no shared mutable state — so one
++ * The engine shares read-only profiles and synchronized processing caches. One
+  * instance is reused for the whole process across Activity recreations
+  * (configuration changes, returning from background, etc.).
+  *
+@@ -41,6 +40,9 @@ object EngineHolder {
+     fun tcLutCacheStatsJson(): String = instance?.tcLutCacheStatsJson()
+         ?: """{"schema":"spk.tc_lut_cache.v1","status":"engine_not_initialized"}"""
+ 
++    /** Reclaim idle processing buffers without creating an engine just to trim it. */
++    fun releaseProcessingCaches() { instance?.releaseProcessingCaches() }
++
+     /**
+      * Return the shared engine, creating it on first use. Heavy on the first call
+      * (asset wiring); call off the main thread.
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/GpuMemoryRelease.kt b/native-android/app/src/main/java/com/spectrafilm/app/GpuMemoryRelease.kt
+index 37a69d7..fbaae47 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/GpuMemoryRelease.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/GpuMemoryRelease.kt
+@@ -26,6 +26,16 @@ internal fun releaseGpuAfterFullResRender(reason: String) {
+         .onFailure { Diag.w("gpu resource release after $reason failed: ${it.message}") }
+ }
+ 
++/** RAW admission must also reclaim CPU film/grain/scanner caches, not only Vulkan. */
++internal fun reclaimProcessingMemory(reason: String) {
++    runCatching { EngineHolder.releaseProcessingCaches() }
++        .onSuccess { Diag.i("CPU processing caches released for $reason") }
++        .onFailure { Diag.w("CPU cache release failed: ${it.message}") }
++    releaseGpuAfterFullResRender(reason)
++    Runtime.getRuntime().gc()
++    Diag.i("processing memory reclaimed for $reason; budget=${memoryBudgetSnapshotForLog()}")
++}
++
+ /** True for the failures a reclaim can plausibly cure: budget denial or a native/ART OOM. */
+ internal fun isMemoryExhaustion(failure: Throwable): Boolean =
+     failure is OutOfMemoryError ||
+@@ -50,8 +60,7 @@ internal fun memoryBudgetSnapshotForLog(): String =
+ internal suspend fun <T> retryOnceAfterMemoryReclaim(
+     reason: String,
+     reclaim: () -> Unit = {
+-        releaseGpuAfterFullResRender("$reason out of memory")
+-        Runtime.getRuntime().gc()
++        reclaimProcessingMemory("$reason out of memory")
+     },
+     log: (String) -> Unit = { Diag.w(it) },
+     snapshot: () -> String = ::memoryBudgetSnapshotForLog,
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/RawPreviewMemory.kt b/native-android/app/src/main/java/com/spectrafilm/app/RawPreviewMemory.kt
+index 99d06c3..56dfa06 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/RawPreviewMemory.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/RawPreviewMemory.kt
+@@ -8,7 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.ensureActive
+ 
+ /**
+- * Keep the ordinary proxy path. On a typed memory refusal, reclaim idle GPU buffers and
++ * Keep the ordinary proxy path. On a typed memory refusal, reclaim idle CPU/GPU processing buffers and
+  * retry LibRaw once with the SAME measured, held reservation used by export. The output
+  * remains capped by the caller's preview edge. No reservation means no enlarged retry;
+  * cancellation and unrelated decode failures never invoke the second route.
+@@ -16,8 +16,7 @@ import kotlinx.coroutines.ensureActive
+ internal suspend fun <T> decodeRawPreviewWithMemoryAdmission(
+     admit: () -> RawDecodeAdmission,
+     reclaim: () -> Unit = {
+-        releaseGpuAfterFullResRender("RAW preview admission")
+-        Runtime.getRuntime().gc()
++        reclaimProcessingMemory("RAW preview admission")
+     },
+     log: (String) -> Unit = { Diag.w(it) },
+     decode: suspend (admittedBytes: Long) -> T,
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/SourceDecoding.kt b/native-android/app/src/main/java/com/spectrafilm/app/SourceDecoding.kt
+index fa7fc46..c2e64b9 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/SourceDecoding.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/SourceDecoding.kt
+@@ -217,8 +217,7 @@ internal suspend fun decodeSourceRequest(
+                 } catch (refused: RawDecodeException) {
+                     if (refused.status != DecodeStatus.NO_MEMORY) throw refused
+                     Diag.w("raw export decode refused for memory (${refused.message}); reclaiming and retrying once")
+-                    releaseGpuAfterFullResRender("raw export decode")
+-                    Runtime.getRuntime().gc()
++                    reclaimProcessingMemory("raw export decode")
+                     admitted()
+                 }
+             }
+diff --git a/native-android/app/src/main/res/values/strings.xml b/native-android/app/src/main/res/values/strings.xml
+index 2dd973b..ab2c1ae 100644
+--- a/native-android/app/src/main/res/values/strings.xml
++++ b/native-android/app/src/main/res/values/strings.xml
+@@ -3,4 +3,9 @@
+ <resources>
+     <string name="app_name">Spektrafilm</string>
+     <string name="batch_waiting_for_cooling">Waiting for the device to cool · export quality is preserved</string>
++    <string name="editor_reset_processing">Сбросить обработку</string>
++    <string name="editor_reset_processing_confirm">Сбросить всё</string>
++    <string name="editor_reset_processing_body">Вернуть все параметры обработки к начальным значениям, включая выбор плёнки, сканера, эффекты, кадрирование и поворот? Исходное фото и сохранённые пресеты сохранятся. Сброс можно отменить стрелкой «Отменить».</string>
++    <string name="editor_reset_processing_done">Обработка сброшена. Вернуть настройки можно стрелкой «Отменить».</string>
++    <string name="editor_clear_saved_recipe">Очистить сохранённый рецепт и историю</string>
+ </resources>
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/EditorResetActionUiTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/EditorResetActionUiTest.kt
+new file mode 100644
+index 0000000..5d8eaed
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/EditorResetActionUiTest.kt
+@@ -0,0 +1,38 @@
++package com.spectrafilm.app
++
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.v2.createComposeRule
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk=[35], qualifiers="w320dp-h640dp")
++class EditorResetActionUiTest {
++    @get:Rule(order=0) val host=ComposeHostActivityRule()
++    @get:Rule(order=1) val compose=createComposeRule()
++
++    @Test fun resetIsLabelledVisibleAndNeedsConfirmation() {
++        var resets=0
++        compose.setContent { MaterialTheme { EditorResetAction(true) { resets++ } } }
++        compose.onNodeWithText("Сбросить обработку").assertIsDisplayed().performClick()
++        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.editor_cancel)).performClick()
++        compose.runOnIdle { assertEquals(0,resets) }
++        compose.onNodeWithText("Сбросить обработку").performClick()
++        compose.onNodeWithText("Сбросить всё").assertIsDisplayed().performClick()
++        compose.runOnIdle { assertEquals(1,resets) }
++        compose.onNodeWithText("Сбросить всё").assertDoesNotExist()
++    }
++
++    @Test fun busyEditorCannotReset() {
++        compose.setContent { MaterialTheme { EditorResetAction(false) { error("busy") } } }
++        compose.onNodeWithText("Сбросить обработку").assertIsDisplayed().assertIsNotEnabled()
++    }
++}
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/EditorResetProcessingTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/EditorResetProcessingTest.kt
+new file mode 100644
+index 0000000..d5a5eea
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/EditorResetProcessingTest.kt
+@@ -0,0 +1,56 @@
++package com.spectrafilm.app
++
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [35])
++class EditorResetProcessingTest {
++    private val settings get() = AppSettings.from(RuntimeEnvironment.getApplication())
++    private val profiles = listOf("kodak_portra_400", "kodak_portra_endura")
++
++    @Test fun resetsAllSerializedToolsAndRotationAndCanUndoAndRedoImmediately() {
++        val session = EditorSession(document = null, rotationDegrees = 0)
++        Recipes.resetToDefaults(session.params, settings, profiles)
++        val initial = session.snapshot()
++        session.settle()
++        session.params.exposureCompensationEv = 2.3f
++        session.params.rawTemperature = 4200f
++        session.params.chooseScanReceiver("negpy-pakon")
++        session.params.setLab("outputModel.cyan", .3)
++        session.params.setLab("frame.style", "135")
++        session.rotation.value = SourceRotation.fromDegrees(90)
++        val edited = session.snapshot() // deliberately no settle before reset
++        assertNotEquals(initial, edited)
++        assertTrue(session.resetProcessing(settings, profiles))
++        assertEquals(initial, session.snapshot())
++        assertFalse("settle must not add another reset step", session.settle())
++        assertEquals(edited, session.undo())
++        assertEquals(edited, session.snapshot())
++        assertEquals(initial, session.redo())
++        assertEquals(initial, session.snapshot())
++    }
++
++    @Test fun keepsEarlierHistoryAndDoesNotRecordNoOpReset() {
++        val session = EditorSession(document = null, rotationDegrees = 0)
++        Recipes.resetToDefaults(session.params, settings, profiles)
++        session.settle()
++        val initial = session.snapshot()
++        assertFalse(session.resetProcessing(settings, profiles))
++        assertFalse(session.history.canUndo)
++        session.params.exposureCompensationEv = 1f
++        session.settle()
++        val firstEdit = session.snapshot()
++        session.params.exposureCompensationEv = 2f
++        val latest = session.snapshot()
++        session.resetProcessing(settings, profiles)
++        assertEquals(latest, session.undo())
++        assertEquals(firstEdit, session.undo()) // pending drag keeps its previous settled value
++        assertEquals(initial, session.undo())
++        assertFalse(session.history.canUndo)
++    }
++}
+diff --git a/native-android/docs/MEMORY_RESET_981.md b/native-android/docs/MEMORY_RESET_981.md
+new file mode 100644
+index 0000000..9fb3560
+--- /dev/null
++++ b/native-android/docs/MEMORY_RESET_981.md
+@@ -0,0 +1,29 @@
++# SpektraFilm 9.81 — память RAW и общий сброс
++
++База: 9.80, `25be4927ea87d23ab50d1e4a6517e4c56e0e0ed7`. Изменения не затрагивают математику сканеров или профили Noritsu/NegPy.
++
++## Память
++
++Найден конкретный недостаток восстановления после нехватки памяти: повторная попытка RAW-декодирования освобождала только Vulkan-ресурсы. CPU-кэши плёнки, зерна, плотностей печати, нормализованного изображения NegPy и подготовленных таблиц продолжали занимать общий бюджет. Поэтому доступная RAW-декодеру память могла зависеть от предыдущих обработок в сессии даже после существующего «reclaim».
++
++Добавлен `spk_engine_release_processing_caches` с JNI/Kotlin-обёрткой и безопасным обращением к существующему EngineHolder без создания нового движка. Очищаются только воспроизводимые кэши под их mutex; оригинальные фото, профили, параметры и история сохраняются. Активные операции сохраняют собственные ссылки/копии данных. Профили не выгружаются и не меняются.
++
++Перед повторным RAW-preview и RAW-export освобождаются CPU- и GPU-кэши; такой же путь используется после OOM полного рендера. Повтор остаётся однократным, работает в рамках измеренного удерживаемого бюджета, сохраняет проверки отмены. Лимиты памяти не увеличены. При экспорте по-прежнему запрещена подмена полного RAW уменьшенным или системным изображением.
++
++В native-проверке общий Cache уменьшился с 1 179 885 до 0 байт на тестовом кадре. Повторный рендер после освобождения побитово совпал с исходным, канонический экспозамер пересчитался, последующие вызовы снова используют кэш. Этот размер относится к тестовому кадру 128×96, а не к фактическому освобождению памяти на телефоне.
++
++Это исправляет подтверждённый недостаток в пути восстановления, но не устанавливает причину каждого предупреждения пользователя: точного сообщения/модели телефона/RAW для воспроизведения пока нет. Если системной памяти действительно недостаточно или RAW не поддерживается, предупреждение и безопасный fallback остаются.
++
++## Сброс
++
++Добавлена текстовая кнопка **«Сбросить обработку» непосредственно под верхней панелью редактора**, доступная из всех рабочих разделов. Подтверждение перечисляет область действия: плёнка/сканер, эффекты, кадрирование и поворот возвращаются к начальным значениям с учётом сохранённых настроек приложения.
++
++Сброс — один немедленно доступный шаг истории. Стрелка «Отменить» возвращает точные параметры до сброса, включая ещё не завершившую debounce правку; «Повторить» возвращает сброшенный вариант. Следующий settle не создаёт дублирующий шаг. Прежняя история не очищается. Исходник и сохранённые пресеты не удаляются, выбранный пресет/его Amount больше не обозначают старую обработку.
++
++При экспорте кнопка отключена. Диалог закрывается при смене фото. Отдельная прежняя операция в панели источника сохранена и явно подписана **«Очистить сохранённый рецепт и историю»**: она по-прежнему выполняет durable-delete с прежним подтверждением необратимости. Это отличается от нового обратимого сброса параметров.
++
++## Проверки и ограничения
++
++Результаты тестов, сборки и подписи приложены в JSON/логах рядом с отчётом. Native-наборы включают освобождение/повторное использование кэшей, точность пикселей, канонический контекст, Noritsu и отмену GPU-операций. Android-наборы проверяют RAW admission/fallback/cancellation, Undo/Redo общего сброса, наличие текстовой кнопки на экране 320 dp, подтверждение и недоступность при занятом редакторе.
++
++Нет подключённого телефона или эмулятора: поведение конкретного устройства при физическом дефиците памяти не воспроизводилось. Robolectric UI и native host-тесты не являются испытанием Android-драйвера GPU. Гарантия отсутствия всех OOM не заявляется.
+diff --git a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+index dc7ecb4..027961a 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+@@ -5020,6 +5020,31 @@ spk_status spk_engine_forget_profile(spk_engine* eng, const char* id) {
+     return SPK_OK;
+ }
+ 
++spk_status spk_engine_release_processing_caches(spk_engine* eng) {
++    if (!eng) return SPK_ERR_BAD_ARGS;
++    {
++        std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
++        auto release = [](spk_engine::FilmMemoSlot& slot) {
++            slot.entry = {}; slot.valid = false; slot.key = 0;
++        };
++        for (auto& slot : eng->film_memo) release(slot);
++        for (auto& slot : eng->grain_memo) release(slot);
++        for (auto& slot : eng->negpy_film_memo) release(slot);
++        for (auto& slot : eng->negpy_grain_memo) release(slot);
++        release(eng->print_density_memo);
++    }
++    spk::negpy::clear_cache(eng->negpy_cache);
++    {
++        std::lock_guard<std::mutex> lock(eng->cache_mutex);
++        eng->tc_lut_cache.clear();
++    }
++    {
++        std::lock_guard<std::mutex> lock(eng->pointwise_cache_mutex);
++        eng->pointwise_prepared.reset();
++    }
++    return SPK_OK;
++}
++
+ int spk_engine_tc_lut_cache_stats_json(spk_engine* eng, char* buf, int cap) {
+     constexpr int kRequiredCapacity = 2048;
+     if (!eng || !buf || cap < kRequiredCapacity) {
+diff --git a/native-android/engine/spektra-core/src/main/cpp/spektra.h b/native-android/engine/spektra-core/src/main/cpp/spektra.h
+index f686468..02ba7da 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/spektra.h
++++ b/native-android/engine/spektra-core/src/main/cpp/spektra.h
+@@ -457,6 +457,10 @@ spk_status spk_engine_set_user_profiles_dir(spk_engine*, const char* dir);
+ /* Drop a cached profile + filming LUTs so a replaced user JSON is re-read. */
+ spk_status spk_engine_forget_profile(spk_engine*, const char* id);
+ 
++/* Release reusable CPU processing buffers without changing profiles or parameters.
++ * Active renders retain their own storage; cache mutexes protect concurrent callers. */
++spk_status spk_engine_release_processing_caches(spk_engine*);
++
+ /* Stable shipping diagnostics for the bounded filming tc_lut memo. Writes one
+  * NUL-terminated `spk.tc_lut_cache.v1` JSON object and returns bytes excluding
+  * NUL. `cap` must be at least 2048; invalid arguments or insufficient capacity
+diff --git a/native-android/engine/spektra-core/src/main/cpp/spektra_jni.cpp b/native-android/engine/spektra-core/src/main/cpp/spektra_jni.cpp
+index f69322a..0696212 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/spektra_jni.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/spektra_jni.cpp
+@@ -1180,6 +1180,17 @@ JNI(jstring, nativeListProfiles)(JNIEnv* env, jobject /*thiz*/, jlong handle) tr
+     return nullptr;
+ }
+ 
++JNI(void, nativeReleaseProcessingCaches)(JNIEnv* env, jobject /*thiz*/, jlong handle) try {
++    if (spk_engine_release_processing_caches(reinterpret_cast<spk_engine*>(handle)) != SPK_OK)
++        throw_runtime(env, "spektra: engine handle is null");
++} catch (const std::bad_alloc&) {
++    throw_native_oom(env);
++} catch (const std::exception& e) {
++    throw_cpp_exception(env, e);
++} catch (...) {
++    throw_unknown_cpp_exception(env);
++}
++
+ JNI(jstring, nativeTcLutCacheStatsJson)(JNIEnv* env, jobject /*thiz*/,
+                                         jlong handle) try {
+     spk_engine* eng = reinterpret_cast<spk_engine*>(handle);
+diff --git a/native-android/engine/spektra-core/src/main/kotlin/com/spectrafilm/engine/SpektraEngine.kt b/native-android/engine/spektra-core/src/main/kotlin/com/spectrafilm/engine/SpektraEngine.kt
+index 792548d..5fdc4ff 100644
+--- a/native-android/engine/spektra-core/src/main/kotlin/com/spectrafilm/engine/SpektraEngine.kt
++++ b/native-android/engine/spektra-core/src/main/kotlin/com/spectrafilm/engine/SpektraEngine.kt
+@@ -619,6 +619,10 @@ class SpektraEngine private constructor(
+         nativeListProfiles(leasedHandle).split('\n').filter { it.isNotBlank() }
+     }
+ 
++    /** Drop reusable CPU buffers under memory pressure; never closes active image leases. */
++    fun releaseProcessingCaches() =
++        withEngineLease("releaseProcessingCaches", ::nativeReleaseProcessingCaches)
++
+     /** Stable `spk.tc_lut_cache.v1` shipping diagnostics for this engine. */
+     fun tcLutCacheStatsJson(): String =
+         withEngineLease("tcLutCacheStatsJson", ::nativeTcLutCacheStatsJson)
+@@ -750,6 +754,7 @@ class SpektraEngine private constructor(
+     // --- native bridge (see spektra_jni.cpp) ---
+     private external fun nativeDestroy(handle: Long)
+     private external fun nativeListProfiles(handle: Long): String
++    private external fun nativeReleaseProcessingCaches(handle: Long)
+     private external fun nativeTcLutCacheStatsJson(handle: Long): String
+     private external fun nativeSimulate(
+         handle: Long, inBuf: ByteBuffer, w: Int, h: Int, inCs: String,
+diff --git a/native-android/tools/negpy/engine_probe.cpp b/native-android/tools/negpy/engine_probe.cpp
+index f9d1703..0558854 100644
+--- a/native-android/tools/negpy/engine_probe.cpp
++++ b/native-android/tools/negpy/engine_probe.cpp
+@@ -2,6 +2,7 @@
+ #include "spektra.h"
+ #include "profiles/json_min.h"
+ #include "runtime/stage_timer.h"
++#include "runtime/memory_budget.h"
+ #include <vector>
+ #include <string>
+ #include <cmath>
+@@ -43,6 +44,18 @@ int main(int argc,char** argv)try {
+         check(stats.operators[spk::STG_NEGPY_FRAME].cache_hits>0&&stats.operators[spk::STG_NEGPY_FRAME].cache_misses==0,"scanner edit reuses full-frame exposure");
+         check(stats.operators[spk::STG_NEGPY_SPECTRAL].cache_hits>0,"scanner edit reuses normalized transmission");
+     }
++    const auto cache_domain = static_cast<size_t>(spk::memory::MemoryDomain::Cache);
++    const auto before_trim = spk::memory::process_memory_budget().snapshot().domains[cache_domain].current_bytes;
++    check(before_trim > 0, "processing buffers actually hold memory");
++    check(spk_engine_release_processing_caches(engine)==SPK_OK, "CPU processing caches can be released");
++    const auto after_trim = spk::memory::process_memory_budget().snapshot().domains[cache_domain].current_bytes;
++    check(after_trim < before_trim, "reclaim returns cached bytes to RAW admission budget");
++    std::cout << "CPU cache reclaim: " << before_trim << " -> " << after_trim << " bytes\n";
++    check(render(base)==reference, "cache reclaim preserves exact pixels");
++    check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0, "reclaim rebuilds canonical scanner context");
++    check(render(base)==reference, "warm renders remain exact after reclaim");
++    check(spk::stage_timing_snapshot().stages_ms[spk::STG_FILMING_EXPOSE]==0, "reclaim does not disable subsequent caching");
++    check(spk_engine_release_processing_caches(nullptr)==SPK_ERR_BAD_ARGS, "null reclaim handle fails safely");
+     pixels[0]+=.3f;const auto changed=render(base);
+     check(changed!=reference,"in-place source mutation invalidates caches");
+     check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0,"source mutation invalidates the frame meter");
+@@ -63,5 +76,12 @@ int main(int argc,char** argv)try {
+     check(spk_engine_forget_profile(engine,p.film_profile)==SPK_OK,"profile invalidation succeeds");
+     (void)render(base);
+     check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0,"profile invalidation clears NegPy contexts too");
++    p.grain_active=0;
++    for (const char* mode : {"noritsu-ls600", "lab-scan"}) {
++        const std::string settings=std::string("{\"outputModel\":{\"mode\":\"")+mode+"\"}}";
++        const auto before=render(settings);
++        check(spk_engine_release_processing_caches(engine)==SPK_OK, "legacy receiver cache release succeeds");
++        check(render(settings)==before, "Noritsu/Lab Scan pixels stay identical after CPU reclaim");
++    }
+     return 0;
+ }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

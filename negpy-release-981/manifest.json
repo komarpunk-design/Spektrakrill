@@ -1,0 +1,26 @@
+{
+  "Spektrafilm-v9.81.0.apk": {
+    "bytes": 44896490,
+    "sha256": "60c1f3ee464459df19bf383544467c2ba05ff7db9dcf80c47b3c2fb0658e9e7b"
+  },
+  "Spektrafilm-v9.81.0-source.zip": {
+    "bytes": 48724807,
+    "sha256": "ee67e5c25ab11d07e36968754e90073d66c548e4b81e5a1daacdcdd773a44a0e"
+  },
+  "Spektrafilm-v9.81.0.patch": {
+    "bytes": 33303,
+    "sha256": "5b1a9d2ddd45dd7237f9f0ce16389ba836efc7071f3a94126882f337c51ee20d"
+  },
+  "Spektrafilm-v9.81.0-checks.zip": {
+    "bytes": 10282,
+    "sha256": "c233c699ef7eafb79b489cf5e83e11348c52da239a46d7ef3d6747171394c4ba"
+  },
+  "REPORT.md": {
+    "bytes": 6363,
+    "sha256": "0e8c4c39c1d46ed25b885cf0d18f572d26ab3638f9587f552800acfe255dba9f"
+  },
+  "SHA256SUMS.txt": {
+    "bytes": 452,
+    "sha256": "50be048c9f6c9072bd6c768283bcd053c5c9106b04dbb50e53ec9b1131f22524"
+  }
+}
