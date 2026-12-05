@@ -1,0 +1,787 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index 8503299..25990cf 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 152
+-        versionName = "9.82"
++        versionCode = 153
++        versionName = "9.83"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/LabControls.kt b/native-android/app/src/main/java/com/spectrafilm/app/LabControls.kt
+index f6704ab..15fac44 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/LabControls.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/LabControls.kt
+@@ -86,6 +86,8 @@ internal fun labParameterBuckets(group:String,values:List<JSONObject>):List<Pair
+     LabGroup(s,"transport")
+ }
+ @Composable internal fun LabOutputSection(s: ParamsState) {
++    if(StockCatalog.isReversalFilm(LocalContext.current,s.filmProfile))
++        LabNote("Слайд: для сканирования доступны Digital Reference, Auto Levels и Lab Scan. Сохранённые аппаратные профили негатива используют совместимый Digital Reference; их таблицы к слайду не применяются.")
+     LabChoice(s,"outputModel.mode","Получение изображения",listOf("paper" to "Фотобумага / кинопозитив","digital" to "Digital Reference · нейтральный позитив","auto-levels" to "Auto Levels · автоматический позитив","lab-scan" to "Lab Scan · минилаб","noritsu-ls600" to "Noritsu LS-600 · реконструкция","nikon-scan" to "Nikon Scan · модель v2 (эксперимент)","negpy-frontier" to "Fujifilm Frontier 350/370 · NegPy","negpy-nikon-ls5000" to "Nikon Coolscan LS-5000 · NegPy","negpy-pakon" to "Kodak Pakon · RGBScan / NegPy","negative" to "Негатив на просвет"),"paper")
+     val mode=s.labString("outputModel.mode","paper")
+     if(mode=="paper" || LocalParameterSearch.current?.path=="output.scanFilm") {
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/ScanWorkspace.kt b/native-android/app/src/main/java/com/spectrafilm/app/ScanWorkspace.kt
+index 13e4272..f5519d0 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/ScanWorkspace.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/ScanWorkspace.kt
+@@ -11,6 +11,10 @@ import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.unit.dp
+ import kotlin.math.abs
+ 
++internal val SLIDE_SCAN_RECEIVER_MODES = setOf("digital", "auto-levels", "lab-scan")
++internal fun slideScanReceiver(mode: String, reversal: Boolean): String =
++    if (reversal && mode in SCAN_RECEIVER_MODES && mode !in SLIDE_SCAN_RECEIVER_MODES) "digital" else mode
++
+ internal val NEGPY_SCANNER_MODES = listOf("negpy-frontier", "negpy-nikon-ls5000", "negpy-pakon")
+ internal val SCAN_RECEIVER_MODES = NEGPY_SCANNER_MODES + listOf("lab-scan", "noritsu-ls600", "digital", "auto-levels", "nikon-scan")
+ internal val NORITSU_GRADATION_KEYS = listOf("noritsuGamma", "noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
+@@ -115,14 +119,15 @@ internal fun ScanWorkspace(s: ParamsState) {
+     val stock = remember(ctx, s.filmProfile) { LabCatalog.initialize(ctx); LabCatalog.stock(s.filmProfile) }
+     val navigate = LocalPhotoNavigate.current
+     val workflow = s.labString("workflow", "normal")
+-    val mode = s.labString("outputModel.mode", "paper")
++    val storedMode = s.labString("outputModel.mode", "paper")
++    val reversal = StockCatalog.isReversalFilm(ctx, s.filmProfile) || stock?.optString("type") == "positive"
++    val mode = slideScanReceiver(storedMode, reversal)
+     val noritsu = mode == "noritsu-ls600"
+     val negpy = mode in NEGPY_SCANNER_MODES
+     val profileActive = noritsu && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
+     val monochrome = stock?.optBoolean("monochrome") == true
+     val automatic = s.labValue("outputModel.autoSetup") as? Boolean ?: true
+-    val reversal = StockCatalog.isReversalFilm(ctx, s.filmProfile) || stock?.optString("type") == "positive"
+-    val modes = listOf(
++    val allModes = listOf(
+         "lab-scan" to "Lab Scan · характер минилаба",
+         "noritsu-ls600" to "Noritsu LS-600 · реконструкция",
+         "nikon-scan" to "Nikon Scan · модель v2 (эксперимент)",
+@@ -132,6 +137,7 @@ internal fun ScanWorkspace(s: ParamsState) {
+         "digital" to "Digital Reference · фиксированный",
+         "auto-levels" to "Auto Levels · автоподбор кадра",
+     )
++    val modes = allModes.filter { !reversal || it.first in SLIDE_SCAN_RECEIVER_MODES }
+     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+         if(workflow == "normal" && !reversal) {
+             if(!LocalQuietEditor.current||mode=="negative")NegativeWorkspaceControls(s)
+@@ -141,35 +147,39 @@ internal fun ScanWorkspace(s: ParamsState) {
+             }
+         }
+         if (mode !in SCAN_RECEIVER_MODES || reversal || workflow in listOf("negative-print", "negative-clear"))
+-            Text("Цифровой позитив без фотобумаги", style = MaterialTheme.typography.titleMedium)
++            Text(if(reversal) "Сканирование слайда" else "Цифровой позитив без фотобумаги", style = MaterialTheme.typography.titleMedium)
+         if (workflow in listOf("negative-print", "negative-clear")) {
+             LabNote("Сейчас выбран другой маршрут настоящего негатива. Для цифрового позитива выберите «Настоящий негатив → скан» в его настройках. Текущие параметры сохраняются.")
+             OutlinedButton(onClick = { navigate(PhotoTool.NEGATIVE) }) { Text("Открыть настоящий негатив") }
+             return@Column
+         }
+         if (reversal) {
+-            LabNote("Выбран слайд: цифровые приёмники и их операторские поправки предназначены для инверсии негативной плёнки. Слайд просматривается напрямую через соседний «Спектральный скан».")
+-            OutlinedButton(onClick = { navigate(PhotoTool.FILMS) }) { Text("Выбрать негативную плёнку") }
+-            return@Column
++            LabNote("Слайд: прямое спектральное считывание без инверсии негатива и фотобумаги.")
++            if(storedMode != mode) LabNote("Для слайда работает Digital Reference. Негативный профиль «${allModes.firstOrNull{it.first==storedMode}?.second ?: storedMode}» сохранён.")
+         }
+-        if (workflow == "negative-scan") {
++        if (workflow == "negative-scan" && !reversal) {
+             LabNote("Источник — настоящий негатив. Маска и калибровка находятся на вкладке «Настоящий негатив»; здесь настраивается получаемый цифровой позитив.")
+         }
+         if (mode !in SCAN_RECEIVER_MODES) {
+             LabNote("Сейчас используется ${if (mode == "negative") "негатив на просвет" else if (s.scanFilm) "исходный спектральный сканер" else "фотобумага"}. Включите цифровой приёмник, чтобы настраивать позитив здесь.")
+-            Button(onClick = { s.chooseScanReceiver("lab-scan") }, modifier = Modifier.fillMaxWidth().testTag("scan-enable")) {
+-                Text("Включить Lab Scan без бумаги")
++            Button(onClick = { s.chooseScanReceiver(if(reversal) "digital" else "lab-scan") }, modifier = Modifier.fillMaxWidth().testTag("scan-enable")) {
++                Text(if(reversal) "Включить сканирование слайда" else "Включить Lab Scan без бумаги")
+             }
+             LabNote("Сохранятся плёнка, проявка и параметры бумаги. Сменить маршрут обратно можно в Печать → Вывод.")
+-            if(LocalQuietEditor.current&&workflow=="normal")NegativeWorkspaceControls(s)
++            if(LocalQuietEditor.current&&workflow=="normal"&&!reversal)NegativeWorkspaceControls(s)
+             return@Column
+         }
+         Dropdown("Режим сканирования", mode, modes.map { it.first }, { key -> modes.first { it.first == key }.second }, { s.chooseScanReceiver(it) })
+         ScanSlider(s, "exposure", "Яркость скана · EV")
++        if(reversal) ScanGroup("slide-info", "О режимах слайда", false) {
++            LabNote("Digital Reference сохраняет спектральную цветопередачу плёнки. Auto Levels подбирает общие уровни кадра; Lab Scan добавляет существующую обработку готового позитива Fotufilm. Экспозиция, цвет, тон и детализация применяются до выходного кодирования.")
++            LabNote("Импортированные аппаратные профили NegPy, Nikon v2 и Noritsu NEGA135 рассчитаны на негатив. Они не подменяют E-6-профиль: для слайда используется Digital Reference. Сохранённые модель и параметры снова применятся при выборе негативной плёнки.")
++        }
+         if (profileActive) LabNote("Используется цветовой тракт задания. Старый автоподбор адаптера сохранён, но не применяется. EV и CMY здесь работают после выхода из профильного RGB.")
+         else if (negpy || mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
+             SwitchRow(if (negpy) "Автоэкспозиция NegPy" else if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
+                 if(negpy)"Мера по детализированным участкам: отсечение 5%, среднее и середина диапазона; сила 20%, ограничение ±0,12. Один опорный контекст для предпросмотра, лупы и полного экспорта. Баланс виртуального негатива задан нейтральной шкалой выбранной плёнки."
++                else if(reversal) "Единые уровни по яркости кадра (0,5–99,5%), без поканального автобаланса. Опорные уровни одинаковы для предпросмотра, лупы и полос экспорта. Выключите для фиксированной серии."
+                 else if(mode=="nikon-scan")"Подбор общей яркости виртуального скана. Баланс каналов согласован с выбранной плёнкой; оценка RGB-усилений для реального Coolscan к виртуальному входу не применяется."
+                 else if (noritsu) "Медиана и запас светов. Выключите для серии; автоэкспозиция камеры независима."
+                 else if (automatic) "Подбор плотности и контраста для каждого кадра. Выключите для серии."
+@@ -259,7 +269,7 @@ internal fun ScanWorkspace(s: ParamsState) {
+         OutlinedButton(onClick = { s.resetScanCorrections() }, enabled = s.scanCorrectionsChanged(), modifier = Modifier.fillMaxWidth()) {
+             Text("Сбросить поправки скана")
+         }
+-        if(LocalQuietEditor.current&&workflow=="normal")NegativeWorkspaceControls(s)
++        if(LocalQuietEditor.current&&workflow=="normal"&&!reversal)NegativeWorkspaceControls(s)
+         TextButton(onClick = { navigate(PhotoTool.FILE) }, modifier = Modifier.fillMaxWidth()) { Text("Перейти к сохранению") }
+     }
+ }
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/ScanWorkspaceUiTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/ScanWorkspaceUiTest.kt
+index c68d01d..16423e6 100644
+--- a/native-android/app/src/test/java/com/spectrafilm/app/ScanWorkspaceUiTest.kt
++++ b/native-android/app/src/test/java/com/spectrafilm/app/ScanWorkspaceUiTest.kt
+@@ -93,11 +93,11 @@ class ScanWorkspaceUiTest {
+         compose.onNodeWithText("Яркость скана · EV").assertExists()
+         compose.onNodeWithText("Тон и уровни").assertExists()
+     }
+-    @Test fun slidesExplainBypassWithoutClearingSavedScanEdits() {
++    @Test fun slidesExposeControlsWithoutClearingSavedScanEdits() {
+         s.filmProfile="fujifilm_velvia_100";s.chooseScanReceiver("lab-scan");s.setLab("outputModel.contrast",1.4)
+         show()
+-        compose.onNodeWithText("Выбрать негативную плёнку").assertIsDisplayed()
+-        compose.onNodeWithText("Яркость скана · EV").assertDoesNotExist()
++        compose.onNodeWithText("Выбрать негативную плёнку").assertDoesNotExist()
++        compose.onNodeWithText("Яркость скана · EV").assertExists()
+         compose.runOnIdle { assertEquals(1.4f,s.labNumber("outputModel.contrast"),1e-6f) }
+     }
+     @Test fun aRealNegativePrintGoesToItsOwnCalibrationRoute() {
+@@ -186,4 +186,39 @@ class ScanWorkspaceUiTest {
+         compose.onNodeWithText("Нерезкая маска").assertDoesNotExist()
+     }
+ 
++    @Test fun slideKeepsItsFilmAndExposesWorkingScanControls() {
++        s.filmProfile="kodak_ektachrome_100"
++        s.chooseScanReceiver("digital")
++        show()
++        compose.onNodeWithText("Сканирование слайда").assertExists()
++        compose.onNodeWithTag("scan-control-exposure").assertExists()
++        compose.onNodeWithText("Тон и уровни").assertExists()
++        compose.onNodeWithText("Выбрать негативную плёнку").assertDoesNotExist()
++        compose.runOnIdle { assertEquals("kodak_ektachrome_100",s.filmProfile) }
++    }
++
++    @Test fun slideMakesNegativeProfileFallbackExplicitWithoutDestroyingIt() {
++        s.filmProfile="fujifilm_velvia_100"
++        s.chooseScanReceiver("negpy-nikon-ls5000")
++        s.setLab("outputModel.exposure",.6)
++        show()
++        compose.onNodeWithText("Негативный профиль",substring=true).assertExists()
++        compose.onNodeWithTag("scan-control-exposure").assertExists()
++        compose.runOnIdle {
++            assertEquals("negpy-nikon-ls5000",s.labString("outputModel.mode"))
++            assertEquals(.6f,s.labNumber("outputModel.exposure"),1e-6f)
++        }
++    }
++
++    @Test fun slideCanEnableDirectScanningWithoutPickingNegativeFilm() {
++        s.filmProfile="fujifilm_provia_100f"
++        show()
++        compose.onNodeWithText("Включить сканирование слайда").performClick()
++        compose.runOnIdle {
++            assertEquals("digital",s.labString("outputModel.mode"))
++            assertTrue(s.toParams().io.scanFilm)
++            assertEquals("fujifilm_provia_100f",s.filmProfile)
++        }
++    }
++
+ }
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/SlideScanCompatibilityTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/SlideScanCompatibilityTest.kt
+new file mode 100644
+index 0000000..38e17af
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/SlideScanCompatibilityTest.kt
+@@ -0,0 +1,14 @@
++package com.spectrafilm.app
++import org.junit.Assert.*
++import org.junit.Test
++class SlideScanCompatibilityTest {
++ @Test fun allNegativeModesSurviveAStockRoundTrip() {
++  for(mode in SCAN_RECEIVER_MODES){
++   assertEquals(mode,slideScanReceiver(mode,false))
++   assertEquals(if(mode in SLIDE_SCAN_RECEIVER_MODES)mode else "digital",slideScanReceiver(mode,true))
++   assertEquals(mode,slideScanReceiver(mode,false))
++  }
++  assertEquals("paper",slideScanReceiver("paper",true))
++  assertEquals("negative",slideScanReceiver("negative",true))
++ }
++}
+diff --git a/native-android/docs/NEGPY_SCANNERS.md b/native-android/docs/NEGPY_SCANNERS.md
+index 6d4eef4..702d6a8 100644
+--- a/native-android/docs/NEGPY_SCANNERS.md
++++ b/native-android/docs/NEGPY_SCANNERS.md
+@@ -252,3 +252,13 @@ Host benchmarks explicitly label CPU versus Mesa Lavapipe software Vulkan.
+ They do not establish phone GPU performance. Final release measurements and
+ Android-build/test results are in the accompanying audit report and evidence.
+ The physical hardware limitations listed above still apply.
++
++## 9.83 positive-film compatibility
++
++E-6 slides use the existing direct spectral scanner with working generic controls
++(Digital Reference, Auto Levels, Lab Scan). The imported negative-only device LUTs
++are not applied. An incompatible stored device model resolves explicitly to Digital
++Reference without deleting it; choosing a negative stock restores the stored model.
++This follows upstream NegPy's E-6 profile-compatibility policy, not a port of its
++entire E-6 preprocessing pipeline or an OEM positive calibration. See
++[SLIDE_SCAN_983.md](SLIDE_SCAN_983.md) for the numerical path, tests and limits.
+diff --git a/native-android/docs/SLIDE_SCAN_983.md b/native-android/docs/SLIDE_SCAN_983.md
+new file mode 100644
+index 0000000..8e687c0
+--- /dev/null
++++ b/native-android/docs/SLIDE_SCAN_983.md
+@@ -0,0 +1,44 @@
++# SpektraFilm 9.83 — рабочая обработка слайдовых профилей
++
++База: 9.82, `82e8c13186531d796e95132a1c39cc6331c29e58`.
++
++## Что было отключено
++
++ScanWorkspace завершал вывод панели для слайда после предложения выбрать негативную плёнку. Движок одновременно обходил все цифровые приёмники для `film.is_positive()`. Поэтому поправки сканера при выбранном слайде не применялись.
++
++Импортированные аппаратные профили не являются универсальными: NegPy `papers.py:profiles_for_mode/effective_paper_profile` для E-6 оставляет только Digital; исходные LUT Frontier/Nikon/Pakon рассчитаны на отрицательный материал. Наши существующие Nikonlook-v2 и задания Noritsu NEGA135 также не являются проверенными E-6-профилями.
++
++## Реализовано
++
++Для Ektachrome, Provia, Velvia и других положительных материалов доступны **Digital Reference, Auto Levels и Lab Scan** в существующей вкладке `Скан → Скан без бумаги`.
++
++- Digital Reference оставляет прямой спектральный просмотр: CMY плотности слайда → спектральное пропускание `10^-D` → интегрирование с освещением профиля → XYZ → линейный RGB. Негативная инверсия, удаление оранжевой маски, отрицательные LUT и фотобумага здесь не применяются.
++- Работают прежние EV, CMY, контраст, чёрная/белая точки, гамут, размытие, резкость и выходные пространства. EV — линейное усиление `2^EV`; CMY использует существующую шкалу общих операторских поправок. Тон — существующий operator_tone, характер Lab Scan — прежний Fotufilm finish. Это операторские инструменты, а не новые выдуманные OEM-профили.
++- Поправки выполняются в линейном свете до гамута, оптики и единственного выходного кодирования. Для общей тональности/CMY используется линейный sRGB с обратимым преобразованием по существующим матрицам освещения/выходного пространства. Слайд не клиппируется внутри нового операторского этапа: EV может вернуть значение 1,8 к 0,9 до финального ограничения.
++- Общий автоподбор для Auto Levels/Lab Scan — уровни по яркости кадра (0,5–99,5%), без поканального автобаланса. Плоский кадр не получает искусственного усиления контраста. Усиление ограничено существующей областью frameScale. Это стандартный общий Auto Levels, не Noritsu/Nikon auto judge.
++- Канонический кадр до 1024 px измеряется один раз; контекст используется для предпросмотра, лупы и полос экспорта. Кэш учитывает исходник, плёнку, проявку, зерно и коррекцию белой/чёрной точки; изменения приёмника не пересчитывают симуляцию плёнки. Профильная инвалидация и освобождение памяти очищают контекст.
++- Контекст уровня копируется в объект задания до запуска рабочих потоков. Полноразмерное сравнение выявило ошибку прототипа: чтение thread_local-контекста на worker могло повторно измерять отдельные блоки. Исправление проверяется многопоточным тестом 640×480 и сравнением экспорта 26 Мп CPU/GPU.
++- Используется существующее Vulkan-спектральное считывание с его квалификацией/CPU fallback. GPU выдаёт линейные значения; новые операторы не обходятся старым fused encode-шейдером. Фиксированные CPU-поправки выполняются ограниченными блоками, без нового полного float64-кадра, когда пространственные операции его не требуют. Для чистого слайдового маршрута работает экспорт полосами.
++
++## Совместимость и сохранение настроек
++
++Слайд не меняется на негатив автоматически. Если в рецепте сохранён отрицательный Noritsu/Nikon/NegPy-профиль, слайд получает **явно обозначенный Digital Reference**, а исходный выбор и все параметры остаются в рецепте. После возврата к негативной плёнке они снова применяются. В основном списке слайда доступны только три совместимых режима; подробности свёрнуты в «О режимах слайда». Ограничение также подписано в «Печать → Вывод».
++
++**Это не порт аппаратных E-6-профилей всех сканеров.** Отрицательные таблицы не выданы за слайдовые. В исследовательской инсталляции Noritsu найдены сырые POSI-банки, но проверенный вычислительный POSI-тракт/готовый профиль для данного Android-движка не перенесён. Они не подставлены вместо NEGA135 без проверки. Числа и файлы существующего Noritsu не менялись.
++
++## Проверки
++
++- Четыре материала: Kodak Ektachrome 100, Fujifilm Provia 100F, Velvia 100 и импортированная из negs Velvia 50.
++- Digital по умолчанию побитово совпадает с прежним спектральным просмотром слайда. Проверены положительная ориентация, знак EV/CMY, контраст, единственное кодирование, preview/export, полосы и отсутствие преждевременного ограничения в новом этапе.
++- Сохранённые отрицательные модели проверены на явно согласованный Digital fallback для слайда.
++- 48 фактических Vulkan-сканов (4 материала × 6 выходных пространств × 2 варианта кодирования). В последнем многопоточном прогоне максимальная компонентная CPU/GPU ошибка — 9,556e-6. Это не ΔE и не измерение аппаратного сканера. ICD стенда — программный Mesa Lavapipe.
++- Независимая colour-science 0.4.7: 16 проверок прямого спектрального интегрирования D50/CAT02 на фотографии и IT8, включая EV -0,7; максимум ошибки 4,096e-8. Исходные фото переводятся из sRGB в линейный ProPhoto; спектральный эталон вычисляется из production density taps и исходных спектров JSON, без вызова выходного кода сканера. Сохранены изображения трёх режимов.
++- Полный 6200×4200, 26 040 000 пикселей: float32, три полосы, PNG записан и повторно прочитан в полном размере. CPU/GPU PNG отличаются максимум на 1 из 255; средняя ошибка 0,00001919 уровня, отличаются 1499 из 78 120 000 компонентов. Время вызова на host: CPU 18,86 с, Lavapipe 10,08 с; пик RSS около 1254/1444 МиБ. Эти значения не описывают телефон.
++- 153 эталонных проверки исходного NegPy прошли; 12 негативных Noritsu-сценариев побитово совпали с сохранённой базой. Native CTest: 6/6, включая старые цепочки Noritsu и отмену GPU. Дополнительный итоговый probe подтверждает повторное использование плёнки после правки слайдового сканера.
++- Android UI/состояние: доступны органы управления без предложения сменить слайд на негатив, совместимость объяснена, сохранённый профиль не теряется, активация Digital не меняет материал. Также выполняются существующие наборы сканеров, истории, сброса и экспорта. Фактическое число — в android-tests.json, полные логи приложены.
++
++## Ограничения
++
++Проверки выполнены на host и в Robolectric. Телефон/эмулятор не подключён; установка, Android MediaStore и аппаратный Vulkan на конкретном телефоне не проверены. Моделирование плёнки/цифровая обработка не равны измеренному E-6-сканированию реальным оборудованием. Для точных аппаратных характеров слайда нужны соответствующие положительные данные и проверенный тракт.
++
++Фоновый экспорт, исправления памяти и обратимый общий сброс из 9.81/9.82 сохранены. Пакет app.spektrafilm.lab, версия 9.83/code153, ARM64/Android 7+; подпись совместима с предыдущими доставленными версиями.
+diff --git a/native-android/engine/spektra-core/src/main/cpp/model/output_models.h b/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
+index e63bad7..b89b199 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
++++ b/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
+@@ -89,6 +89,86 @@ inline RGB operator_tone(RGB value,const Params& p) {
+  if(p.black!=0 || p.white!=1)for(double& c:value)c=(c-p.black)/(p.white-p.black);
+  return value;
+ }
++// Only these generic receivers have a positive-film input contract. OEM/NegPy
++// negative profiles are retained in recipes, but resolve explicitly to Digital
++// Reference for a slide (matching NegPy's E-6 compatibility rule).
++inline std::string positive_mode(const std::string& mode) {
++ return mode=="lab-scan"||mode=="auto-levels"?mode:"digital";
++}
++inline bool positive_automatic(const Params& p) {
++ return p.mode=="auto-levels"||(p.mode=="lab-scan"&&p.automatic);
++}
++struct PositiveFrame {bool active=false;double scale=1,shift=0;};
++inline thread_local PositiveFrame positive_frame;
++struct PositiveFrameScope {
++ PositiveFrame old=positive_frame;
++ ~PositiveFrameScope(){positive_frame=old;}
++};
++
++// Adapter over the ORIGINAL positive spectral scan. No negative inversion,
++// orange-base calibration, negative LUT or extra output gamma is applied.
++struct PositiveScan {
++ Params p;bool monochrome=false;
++ // Rendering tiles run on workers with different TLS. Snapshot the canonical
++ // frame on the owning thread before dispatch instead of re-metering each tile.
++ PositiveFrame frame=positive_frame;
++ double* capture=frame_context_capture;
++ explicit PositiveScan(Params value,bool bw=false):p(std::move(value)),monochrome(bw){}
++ bool needed()const {
++  return positive_automatic(p)||(p.mode=="lab-scan"&&p.look>0)||p.exposure!=0||
++   p.keys!=RGB{0,0,0}||p.contrast!=1||p.black!=0||p.white!=1;
++ }
++ static std::array<double,9> inverse_matrix(const double* m) {
++  const double det=m[0]*(m[4]*m[8]-m[5]*m[7])-m[1]*(m[3]*m[8]-m[5]*m[6])+m[2]*(m[3]*m[7]-m[4]*m[6]);
++  if(!std::isfinite(det)||std::abs(det)<1e-15)throw std::runtime_error("Slide scanner: singular output matrix");
++  return {(m[4]*m[8]-m[5]*m[7])/det,(m[2]*m[7]-m[1]*m[8])/det,(m[1]*m[5]-m[2]*m[4])/det,
++   (m[5]*m[6]-m[3]*m[8])/det,(m[0]*m[8]-m[2]*m[6])/det,(m[2]*m[3]-m[0]*m[5])/det,
++   (m[3]*m[7]-m[4]*m[6])/det,(m[1]*m[6]-m[0]*m[7])/det,(m[0]*m[4]-m[1]*m[3])/det};
++ }
++ static RGB transform(const double* a,const double* b,RGB v) {
++  RGB xyz{},out{};
++  for(int c=0;c<3;c++)for(int k=0;k<3;k++)xyz[c]+=a[c*3+k]*v[k];
++  for(int c=0;c<3;c++)for(int k=0;k<3;k++)out[c]+=b[c*3+k]*xyz[k];
++  return out;
++ }
++ static void apply(double* image,int w,int h,spk_color_space cs,const ViewingIlluminant& viewing,void* context) {
++  auto& self=*static_cast<PositiveScan*>(context);const auto& p=self.p;
++  const size_t count=size_t(w)*h;
++  const bool srgb=cs==SPK_CS_SRGB||cs==SPK_CS_LINEAR_SRGB;
++  const auto from_output=inverse_matrix(viewing.xyz_to_rgb[cs]);
++  const auto from_srgb=inverse_matrix(viewing.xyz_to_rgb[SPK_CS_SRGB]);
++  auto read=[&](size_t i){RGB v{image[i*3],image[i*3+1],image[i*3+2]};return srgb?v:transform(from_output.data(),viewing.xyz_to_rgb[SPK_CS_SRGB],v);};
++  auto luma=[](RGB v){return .2126*v[0]+.7152*v[1]+.0722*v[2];};
++  double scale=1,shift=0;
++  if(positive_automatic(p)) {
++   if(std::isfinite(p.frameScale)&&std::isfinite(p.frameShift)){scale=p.frameScale;shift=p.frameShift;}
++   else if(self.frame.active){scale=self.frame.scale;shift=self.frame.shift;}
++   else {
++    // Standard shared-luminance auto levels, not an OEM scanner calibration.
++    // A flat frame is kept unchanged; no artificial contrast or per-channel WB.
++    std::vector<double> levels;const size_t stride=std::max<size_t>(1,count/16384);
++    for(size_t i=0;i<count;i+=stride){const double y=luma(read(i));if(std::isfinite(y))levels.push_back(y);}
++    std::sort(levels.begin(),levels.end());
++    if(!levels.empty()){
++     const double low=levels[size_t((levels.size()-1)*.005)],high=levels[size_t((levels.size()-1)*.995)];
++     if(high-low>1e-6){scale=std::min(8.,1./(high-low));shift=-low*scale;}
++    }
++   }
++  }
++  if(self.capture){self.capture[0]=scale;self.capture[1]=shift;return;}
++  const RGB gain{std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[0]),std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[1]),std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[2])};
++  parallel_for(0,int(count),[&](int first,int last){for(int i=first;i<last;i++){
++   auto value=read(i);
++   if(scale!=1||shift!=0){const double y=luma(value);const double adjusted=std::max(0.,y*scale+shift);if(y>1e-12)for(double& c:value)c*=adjusted/y;}
++   for(int c=0;c<3;c++)value[c]*=gain[c];
++   if(p.mode=="lab-scan")value=finish(value,p.look,!self.monochrome);
++   value=operator_tone(value,p);
++   if(!srgb)value=transform(from_srgb.data(),viewing.xyz_to_rgb[cs],value);
++   for(int c=0;c<3;c++)image[i*3+c]=value[c];
++  }});
++ }
++};
++
+ /** Read CMY densities through Fotufilm's 630/545/465 nm LED receiver, then invert
+  * using its softplus scan curve. Calibration/timing is adapted to Spektrafilm. */
+ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
+diff --git a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
+index 9b14c28..0c24c7e 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
+@@ -233,7 +233,7 @@ bool gpu_scan_frame_ok(const ScanningParams& p) {
+ bool gpu_scan_eligible(const ScanningParams& p) {
+     const bool glare = p.glare_active && !p.scan_film && p.glare_percent > 0.0f;
+     const bool unsharp = p.unsharp_sigma > 0.0 && p.unsharp_amount > 0.0;
+-    return gpu_scan_frame_ok(p) && !glare && p.output_cctf_encoding &&
++    return gpu_scan_frame_ok(p) && !p.linear_transform && !glare && p.output_cctf_encoding &&
+            p.output_color_space == SPK_CS_SRGB &&
+            p.output_gamut_compress == OutputGamutCompress::kLegacyClip &&
+            p.lens_blur <= 0.0 && !unsharp;
+@@ -426,6 +426,7 @@ void scan(const Profile& film, const ScanningParams& params,
+     const bool do_unsharp =
+         params.unsharp_sigma > 0.0 && params.unsharp_amount > 0.0;
+     const bool needs_lin_plane =
++        params.linear_transform_requires_frame ||
+         params.output_gamut_compress == OutputGamutCompress::kAcesRgc ||
+         params.output_gamut_compress == OutputGamutCompress::kOklch ||
+         params.output_gamut_compress == OutputGamutCompress::kOklrab ||
+@@ -817,6 +818,21 @@ void scan(const Profile& film, const ScanningParams& params,
+     // the plane path below instead: its ops are all gated off, leaving just the
+     // encode pass.)
+     if (!needs_lin_plane && !gpu_lin_done) {
++        if(params.linear_transform){
++            // Fixed slide controls are pointwise after their canonical meter.
++            // Keep the CPU path bounded instead of materializing a float64 frame.
++            constexpr int tile=4096;
++            parallel_for_weighted(0,(npix+tile-1)/tile,tile,[&](int first,int last){
++                std::vector<double> values(size_t(tile)*3);
++                for(int block=first;block<last;block++){
++                    const int start=block*tile,n=std::min(tile,npix-start);
++                    for(int i=0;i<n;i++)compute_pixel(start+i,values.data()+i*3);
++                    params.linear_transform(values.data(),n,1,params.output_color_space,viewing,params.linear_transform_context);
++                    for(int i=0;i<n;i++)encode_pixel(start+i,values.data()+i*3);
++                }
++            });
++            return;
++        }
+         parallel_for(0, npix, [&](int lo, int hi) {
+             for (int p = lo; p < hi; ++p) {
+                 double lin[3];
+@@ -841,6 +857,10 @@ void scan(const Profile& film, const ScanningParams& params,
+         });
+     }
+     double* const lin_rgb = lin_buf.get();
++    if (params.linear_transform)
++        params.linear_transform(lin_rgb, width, height, params.output_color_space,
++                                viewing, params.linear_transform_context);
++
+ 
+     // Scanner spatial branch (gamut compress + lens blur + unsharp) — a
+     // SUB-MEASURE of STG_SCAN. Unsharp is ON by the production defaults, so this
+diff --git a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.h b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.h
+index 426e9a6..7e1e5f4 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.h
++++ b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.h
+@@ -33,7 +33,15 @@ class Lut3DCache;
+ // defaults below (sRGB output, CCTF on, no glare/blur/unsharp because spatial &
+ // stochastic effects are deactivated). Kept as fields so callers can later wire
+ // the full RuntimePhotoParams tree without changing the signature.
++struct ViewingIlluminant;
++using LinearScanTransform = void (*)(double*, int, int, spk_color_space, const ViewingIlluminant&, void*);
++
+ struct ScanningParams {
++    // Optional positive-film operator stage, before gamut/optics/CCTF/clipping.
++    LinearScanTransform linear_transform = nullptr;
++    void* linear_transform_context = nullptr;
++    bool linear_transform_requires_frame = false;
++
+     bool scan_film = true;
+     bool output_cctf_encoding = true;
+     // io.output_color_space: selects the XYZ->RGB matrix + per-space CCTF in
+diff --git a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+index 027961a..ffe54dd 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+@@ -327,6 +327,8 @@ struct spk_engine {
+     FilmMemoSlot grain_memo[2];
+     // Used only by the three NegPy receivers. Noritsu retains its own path.
+     spk::negpy::Cache negpy_cache;
++    std::list<std::pair<uint64_t,std::array<double,2>>> positive_frame_memo;
++
+     // Keep the draft and settled preview tiers independently. Legacy receivers
+     // retain the original one-slot memos above; no Noritsu path is changed.
+     FilmMemoSlot negpy_film_memo[2];
+@@ -1436,7 +1438,7 @@ template<class Buffer> static void apply_grain_cached(spk_engine* eng,int route,
+     key=fnv1a64(key,&params.pixel_size_um,sizeof(params.pixel_size_um));
+     const auto lab=spk::lab_dependencies::key(p->experimental_json,false,false);
+     key=fnv1a64(key,lab.data(),lab.size());
+-    const bool negpy_receiver=route==spk_engine::kMemoScan&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
++    const bool negpy_receiver=route==spk_engine::kMemoScan&&(film.is_positive()||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode));
+     {
+         std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
+         auto& slot=negpy_receiver?eng->negpy_grain_memo[0]:eng->grain_memo[route];
+@@ -2695,7 +2697,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
+     // item 2): no key hash, no lookup, no store — the warm slot stays intact.
+     const bool use_scan_film_cache =
+         !scan_tap_bypass && (!grain || cache_before_grain) && !one_shot_render(p);
+-    const bool negpy_receiver=spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
++    const bool negpy_receiver=film.is_positive()||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
+ 
+     bool scan_film_cache_hit = false;
+     // One key per render: hash materialized content for mutable inputs, or
+@@ -2855,7 +2857,18 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
+ 
+     final_rgb->resize(static_cast<size_t>(npix) * 3);
+     if(negative.workflow=="negative-clear")std::fill(film.base_density.begin(),film.base_density.end(),0);
+-    if(!spk::outputs::scan(film, spk::outputs::read_params(p->experimental_json), density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
++    const auto receiver=spk::outputs::read_params(p->experimental_json);
++    spk::outputs::PositiveScan positive(receiver,film.monochrome);
++    if(film.is_positive()&&receiver.mode!="paper"&&receiver.mode!="negative") {
++        if(spk::outputs::frame_context_capture){sparams.output_color_space=SPK_CS_LINEAR_SRGB;sparams.output_cctf_encoding=false;}
++        if(positive.needed()){
++            sparams.linear_transform=&spk::outputs::PositiveScan::apply;
++            sparams.linear_transform_context=&positive;
++            sparams.linear_transform_requires_frame=spk::outputs::positive_automatic(receiver)&&!spk::outputs::positive_frame.active&&!(std::isfinite(receiver.frameScale)&&std::isfinite(receiver.frameShift));
++        }
++        spk::scan(film,sparams,density_cmy.data(),width,height,final_rgb->data());
++    }
++    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
+         spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
+     else if(sparams.tone_curve.active) {
+         for(int i=0;i<npix;i++)for(int c=0;c<3;c++)(*final_rgb)[i*3+c]=sparams.tone_curve.apply(c,(*final_rgb)[i*3+c]);
+@@ -4207,10 +4220,11 @@ BandPlan plan_band_render(const spk_image* in, const spk_params* p) {
+         // A pure NegPy receiver has only pointwise stages after its ONE pinned
+         // frame meter (prepare_negpy_frame). Other Lab tools retain their
+         // existing whole-frame requirements; never assume they are tile-safe.
+-        bool pure_negpy=p->scan_film&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
++        bool pure_negpy=p->scan_film&&(spk::outputs::positive_frame.active||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode));
+         const auto root=spk::parse_lab_json(p->experimental_json);
+         for(const auto& item:root->object) {
+             if(item.first=="outputModel")continue;
++            if(spk::outputs::positive_frame.active&&(item.first=="noritsuJobId"||item.first=="noritsuJob"))continue;
+             if(item.first=="workflow"&&item.second->as_string()=="normal")continue;
+             pure_negpy=false;
+         }
+@@ -5005,6 +5019,7 @@ spk_status spk_engine_forget_profile(spk_engine* eng, const char* id) {
+     }
+     {
+         std::lock_guard<std::mutex> g(eng->film_cache_mutex);
++        eng->positive_frame_memo.clear();
+         eng->film_memo[0].entry={};eng->film_memo[1].entry={};
+         eng->grain_memo[0].entry={};eng->grain_memo[1].entry={};
+         eng->grain_memo[0].valid=eng->grain_memo[1].valid=false;
+@@ -5024,6 +5039,7 @@ spk_status spk_engine_release_processing_caches(spk_engine* eng) {
+     if (!eng) return SPK_ERR_BAD_ARGS;
+     {
+         std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
++        eng->positive_frame_memo.clear();
+         auto release = [](spk_engine::FilmMemoSlot& slot) {
+             slot.entry = {}; slot.valid = false; slot.key = 0;
+         };
+@@ -5144,6 +5160,18 @@ uint64_t spk_band_diffusion_prepasses(void) {
+ static spk_status prepare_negpy_frame(spk_engine* eng,const spk_image* in,const spk_params* p,spk_cancel_check cancel,void* user) {
+     try {
+         const auto receiver=spk::outputs::read_params(p->experimental_json);
++        if(p->scan_film&&receiver.mode!="paper"&&receiver.mode!="negative"&&
++           load_engine_profile(eng,p->film_profile?p->film_profile:"kodak_portra_400").is_positive()){
++            if(!spk::outputs::positive_frame.active&&!spk::outputs::frame_context_capture){
++                double context[2]={1,0};
++                if(spk::outputs::positive_automatic(receiver)){
++                    const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
++                    if(status!=SPK_OK)return status;
++                }
++                spk::outputs::positive_frame={true,context[0],context[1]};
++            }
++            return SPK_OK;
++        }
+         if(p->scan_film&&spk::negpy::is_mode(receiver.mode)&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor)&&!spk::outputs::frame_context_capture){
+             spk::ScopedStage context_timer(spk::STG_NEGPY_FRAME);
+             double context[2];const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
+@@ -5178,6 +5206,7 @@ spk_status spk_simulate_cancellable(spk_engine* eng, const spk_image* in,
+     if (cancellation_requested(cancel, cancel_user_data)) {
+         return timing.finish(SPK_ERR_CANCELLED);
+     }
++    spk::outputs::PositiveFrameScope positive_scope;
+     spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
+     const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
+     if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
+@@ -5259,6 +5288,7 @@ spk_status spk_simulate_preview_cancellable(spk_engine* eng, const spk_image* in
+     if (cancellation_requested(cancel, cancel_user_data)) {
+         return timing.finish(SPK_ERR_CANCELLED);
+     }
++    spk::outputs::PositiveFrameScope positive_scope;
+     spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
+     const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
+     if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
+@@ -5429,6 +5459,10 @@ static uint64_t negpy_frame_key(spk_engine* eng,const spk_image* in,const spk_pa
+     FOLD_NEGPY_FIELD(grain_blur);FOLD_NEGPY_FIELD(grain_blur_dye_clouds_um);
+     FOLD_NEGPY_FIELD(grain_micro_structure);FOLD_NEGPY_FIELD(grain_n_sub_layers);
+ #undef FOLD_NEGPY_FIELD
++    key=fnv1a64(key,&p->scanner_white_correction,sizeof(p->scanner_white_correction));
++    key=fnv1a64(key,&p->scanner_black_correction,sizeof(p->scanner_black_correction));
++    key=fnv1a64(key,&p->scanner_white_level,sizeof(p->scanner_white_level));
++    key=fnv1a64(key,&p->scanner_black_level,sizeof(p->scanner_black_level));
+     if(p->input_color_space)key=fnv1a64(key,p->input_color_space,std::strlen(p->input_color_space));
+     // Loading refreshes the user-profile stamp. Bundled profiles are immutable.
+     (void)load_engine_profile(eng,p->film_profile?p->film_profile:"");
+@@ -5443,7 +5477,14 @@ spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image
+     if(!eng||!p||!out||!valid_rgb_shape(in))return SPK_ERR_BAD_ARGS;
+     out[0]=1;out[1]=0;
+     const auto receiver=spk::outputs::read_params(p->experimental_json);
+-    const bool negpy=spk::negpy::is_mode(receiver.mode);
++    const bool positive=p->scan_film&&receiver.mode!="paper"&&receiver.mode!="negative"&&load_engine_profile(eng,p->film_profile?p->film_profile:"kodak_portra_400").is_positive();
++    const bool negpy=!positive&&spk::negpy::is_mode(receiver.mode);
++    const bool cache_positive=positive&&spk::outputs::positive_automatic(receiver)&&!std::isfinite(receiver.frameScale)&&!std::isfinite(receiver.frameShift);
++    const uint64_t positive_key=cache_positive?negpy_frame_key(eng,in,p):0;
++    if(cache_positive){
++        std::lock_guard<std::mutex> guard(eng->film_cache_mutex);
++        for(const auto& item:eng->positive_frame_memo)if(item.first==positive_key){out[0]=item.second[0];out[1]=item.second[1];return SPK_OK;}
++    }
+     const bool cache_meter=negpy&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor);
+     const uint64_t key=cache_meter?negpy_frame_key(eng,in,p):0;
+     if(cache_meter) {
+@@ -5451,15 +5492,21 @@ spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image
+         spk::stage_timing_note_cache(spk::STG_NEGPY_FRAME,hit);
+         if(hit)return SPK_OK;
+     }
+-    const int longest=std::max(in->width,in->height),edge=negpy?1024:std::clamp(p->preview_max_size,64,2048);
++    const int longest=std::max(in->width,in->height),edge=(negpy||positive)?1024:std::clamp(p->preview_max_size,64,2048);
+     spk_image sample=*in;std::vector<float> pixels;
+     if(longest>edge){const double scale=double(edge)/longest;sample.width=std::max(1,int(std::lround(in->width*scale)));sample.height=std::max(1,int(std::lround(in->height*scale)));downscale_bilinear(in->data,in->width,in->height,sample.width,sample.height,&pixels);sample.data=pixels.data();}
+     struct Capture {double* old=spk::outputs::frame_context_capture;Capture(double* p){spk::outputs::frame_context_capture=p;}~Capture(){spk::outputs::frame_context_capture=old;}} capture(out);
+     spk_params params=*p;params.disable_buffer_memos=1;params.allow_gpu_scan=0;params.gpu_export=params.gpu_preview=0;
+-    if(negpy)params.disable_buffer_memos=p->disable_buffer_memos;
++    if(negpy||positive)params.disable_buffer_memos=p->disable_buffer_memos;
+     spk::FloatBuffer result;
+     const auto status=run_scan_film(eng,&sample,&params,&result,nullptr,nullptr,nullptr,nullptr,cancel,user);
+     if(cache_meter&&status==SPK_OK)spk::negpy::store_frame_anchor(eng->negpy_cache,key,out[1]);
++    if(cache_positive&&status==SPK_OK){
++        std::lock_guard<std::mutex> guard(eng->film_cache_mutex);
++        eng->positive_frame_memo.emplace_front(positive_key,std::array<double,2>{out[0],out[1]});
++        while(eng->positive_frame_memo.size()>4)eng->positive_frame_memo.pop_back();
++    }
++
+     return status;
+ } catch(const std::bad_alloc&){return SPK_ERR_OOM;}
+   catch(const std::exception& error){set_last_error_message(error.what());return SPK_ERR_BAD_ARGS;}
+diff --git a/native-android/tools/negpy/CMakeLists.txt b/native-android/tools/negpy/CMakeLists.txt
+index 5fddd46..181c022 100644
+--- a/native-android/tools/negpy/CMakeLists.txt
++++ b/native-android/tools/negpy/CMakeLists.txt
+@@ -42,3 +42,8 @@ add_test(NAME noritsu_cancellation_unchanged COMMAND audit_context_probe noritsu
+ if(NEGPY_VULKAN)
+     add_test(NAME existing_gpu_cancellation COMMAND gpu_cancellation_probe)
+ endif()
++
++add_executable(slide_scan_probe slide_probe.cpp)
++target_include_directories(slide_scan_probe PRIVATE "${CORE}")
++target_link_libraries(slide_scan_probe PRIVATE scanner_oracle)
++add_test(NAME positive_film_receivers COMMAND slide_scan_probe "${ASSETS}")
+diff --git a/native-android/tools/negpy/full_resolution.py b/native-android/tools/negpy/full_resolution.py
+index 703ea43..e088e38 100644
+--- a/native-android/tools/negpy/full_resolution.py
++++ b/native-android/tools/negpy/full_resolution.py
+@@ -4,7 +4,7 @@ import argparse,ctypes as C,time,json,resource,hashlib
+ from pathlib import Path
+ import numpy as np
+ from PIL import Image
+-ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--library',type=Path,required=True);ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--gpu',action='store_true');a=ap.parse_args();r=a.output;r.mkdir(parents=True,exist_ok=True);lib=C.CDLL(str(a.library.resolve()));F=np.ctypeslib.ndpointer(np.float32,flags='C_CONTIGUOUS');I=np.ctypeslib.ndpointer(np.int32,flags='C_CONTIGUOUS')
++ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--library',type=Path,required=True);ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--gpu',action='store_true');ap.add_argument('--mode',default='negpy-pakon');ap.add_argument('--stock',default='kodak_portra_400');a=ap.parse_args();r=a.output;r.mkdir(parents=True,exist_ok=True);lib=C.CDLL(str(a.library.resolve()));F=np.ctypeslib.ndpointer(np.float32,flags='C_CONTIGUOUS');I=np.ctypeslib.ndpointer(np.int32,flags='C_CONTIGUOUS')
+ lib.scanner_render.argtypes=[C.c_char_p,F,C.c_int,C.c_int,C.c_char_p,C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,F,I];lib.spk_last_error_message.restype=C.c_char_p
+ w,h=6200,4200
+ source=np.empty((h,w,3),np.float32)
+@@ -12,19 +12,20 @@ source[:,:,0]=np.linspace(.01,.8,w);source[:,:,1]=np.linspace(.01,.8,h)[:,None];
+ out=np.empty_like(source);shape=np.zeros(2,np.int32);before=lib.spk_band_render_bands();start=time.monotonic()
+ assets=str(a.root/'engine/spektra-core/src/main/assets/spektra').encode()
+ timings=None
++recipe=json.dumps({'outputModel':{'mode':a.mode}}).encode();stock=a.stock.encode();gpu_before=lib.spk_gpu_scan_frames()
+ if a.gpu:
+  lib.audit_create.argtypes=[C.c_char_p];lib.audit_create.restype=C.c_void_p;lib.audit_destroy.argtypes=[C.c_void_p]
+  lib.audit_render.argtypes=[C.c_void_p,F,C.c_int,C.c_int,C.c_char_p,C.c_char_p,C.c_int,C.c_int,F,I,C.c_void_p]
+  engine=lib.audit_create(assets);assert engine;diag=C.create_string_buffer(65536)
+- status=lib.audit_render(engine,source,w,h,b'{"outputModel":{"mode":"negpy-pakon"}}',b'kodak_portra_400',0,16|8|32|64,out,shape,diag)
++ status=lib.audit_render(engine,source,w,h,recipe,stock,0,16|8|32|64,out,shape,diag)
+  lib.audit_destroy(engine);timings=json.loads(diag.value)
+- assert timings['gpu_scan']['calls']>0,timings
++ assert timings['gpu_scan']['calls']>0 or lib.spk_gpu_scan_frames()>gpu_before,timings
+ else:
+- status=lib.scanner_render(assets,source,w,h,b'{"outputModel":{"mode":"negpy-pakon"}}',b'kodak_portra_400',b'kodak_portra_endura',0,1,0,out,shape)
++ status=lib.scanner_render(assets,source,w,h,recipe,stock,b'kodak_portra_endura',0,1,0,out,shape)
+ assert not status,(status,lib.spk_last_error_message());assert tuple(shape)==(w,h);assert np.isfinite(out).all();assert lib.spk_band_render_bands()>before
+ seconds=time.monotonic()-start
+ # Write every output pixel and reopen the saved image, preserving dimensions.
+ p=r/'full-resolution-26mp.png';Image.fromarray(np.uint8(np.clip(out,0,1)*255)).save(p)
+ with Image.open(p) as im:im.load();assert im.size==(w,h)
+-report={'pixels':w*h,'dimensions':list(map(int,shape)),'scanner':'negpy-pakon','float_storage':'float32','finite':True,'bands':lib.spk_band_render_bands()-before,'host_seconds':seconds,'host_max_rss_kib':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,'file':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'gpu_requested':a.gpu,'timings':timings,'scope':'Host production C++ full-resolution API + PNG round-trip, not Android device performance or Android writer qualification.'}
++report={'pixels':w*h,'dimensions':list(map(int,shape)),'scanner':a.mode,'stock':a.stock,'gpu_scanner_frames':lib.spk_gpu_scan_frames()-gpu_before,'float_storage':'float32','finite':True,'bands':lib.spk_band_render_bands()-before,'host_seconds':seconds,'host_max_rss_kib':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,'file':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'gpu_requested':a.gpu,'timings':timings,'scope':'Host production C++ full-resolution API + PNG round-trip, not Android device performance or Android writer qualification.'}
+ (r/'full-resolution.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
+diff --git a/native-android/tools/negpy/slide_probe.cpp b/native-android/tools/negpy/slide_probe.cpp
+new file mode 100644
+index 0000000..ab0cba9
+--- /dev/null
++++ b/native-android/tools/negpy/slide_probe.cpp
+@@ -0,0 +1,80 @@
++// GPLv3. Positive-film scan contract, compatibility and render/export regression.
++#include "spektra.h"
++#include "model/output_models.h"
++#include "model/color_output.h"
++#include "runtime/stage_timer.h"
++#include <vector>
++#include <string>
++#include <iostream>
++#include <stdexcept>
++#include <cmath>
++static void check(bool ok,const char* label){if(!ok)throw std::runtime_error(label);std::cout<<"PASS "<<label<<'\n';}
++static double difference(const std::vector<float>& a,const std::vector<float>& b){check(a.size()==b.size(),"equal dimensions");double d=0;for(size_t i=0;i<a.size();i++)d=std::max(d,std::abs(double(a[i])-b[i]));return d;}
++int main(int argc,char** argv)try{
++ if(argc!=2)return 2;spk_engine* e=nullptr;check(spk_engine_create(argv[1],&e)==SPK_OK,"engine ready");
++ struct Owner{spk_engine* e;~Owner(){spk_engine_destroy(e);}} owner{e};
++ constexpr int w=640,h=480;std::vector<float> pixels(w*h*3);
++ for(int y=0;y<h;y++)for(int x=0;x<w;x++)for(int c=0;c<3;c++)pixels[(y*w+x)*3+c]=.002f+.7f*x/(w-1);
++ spk_image input{pixels.data(),w,h,SPK_CS_PROPHOTO};spk_params p{};spk_default_params(&p);
++ p.scan_film=1;p.auto_exposure=p.grain_active=p.halation_active=p.dir_couplers_active=p.glare_active=0;
++ p.scanner_lens_blur=p.scanner_unsharp[0]=p.scanner_unsharp[1]=0;p.preview_max_size=w;p.output_cctf_encoding=0;p.output_color_space=SPK_CS_SRGB;
++ auto render=[&](std::string json,bool preview=false){p.experimental_json=json.c_str();spk_image out{};auto status=preview?spk_simulate_preview(e,&input,&p,&out):spk_simulate(e,&input,&p,&out);if(status!=SPK_OK)throw std::runtime_error(spk_last_error_message());std::vector<float> value(out.data,out.data+size_t(out.width)*out.height*3);spk_image_free(&out);for(float v:value)if(!std::isfinite(v))throw std::runtime_error("nonfinite slide sample");return value;};
++ for(const char* film:{"kodak_ektachrome_100","fujifilm_provia_100f","fujifilm_velvia_100","negs_fujifilm_velvia_50"}){
++  std::cout<<"STOCK "<<film<<'\n';p.film_profile=film;
++  const auto original=render("{}");
++  const auto digital=render(R"({"outputModel":{"mode":"digital"}})");
++  check(digital==original,"Digital slide is the unchanged spectral positive");
++  const size_t middle=(h/2*w+w/2)*3;
++  check(digital[middle]>digital[(h/2*w+w/5)*3],"slide keeps positive tonal orientation");
++  const auto brighter=render(R"({"outputModel":{"mode":"digital","exposure":0.5}})");
++  check(brighter[middle]>digital[middle],"slide EV changes brightness in the correct direction");
++  const auto cyan=render(R"({"outputModel":{"mode":"digital","cyan":0.3}})");
++  check(cyan[middle]<digital[middle],"CMY is connected without negative inversion");
++  check(difference(digital,render(R"({"outputModel":{"mode":"digital","contrast":1.3}})"))>.001,"slide contrast is connected");
++  for(const char* mode:{"noritsu-ls600","nikon-scan","negpy-frontier","negpy-nikon-ls5000","negpy-pakon"}){
++   const auto compatible=render(std::string("{\"outputModel\":{\"mode\":\"")+mode+"\"}}");
++   check(compatible==digital,"negative-only profile resolves to Digital on slides");
++  }
++  p.output_cctf_encoding=1;
++  const auto encoded=render(R"({"outputModel":{"mode":"digital","exposure":0.5}})");
++  for(size_t i=0;i<brighter.size();i+=3)for(int c=0;c<3;c++){
++   double v=0;for(int k=0;k<3;k++)v+=spk::kRGB_to_RGB_CCTF[SPK_CS_SRGB][c*3+k]*brighter[i+k];
++   const double expected=std::clamp(spk::output_cctf_encode(SPK_CS_SRGB,v),0.,1.);
++   if(std::abs(encoded[i+c]-expected)>=2e-6)throw std::runtime_error("duplicate output encoding");
++  }
++  p.output_cctf_encoding=0;
++  for(const char* mode:{"auto-levels","lab-scan"}){
++   const auto json=std::string("{\"outputModel\":{\"mode\":\"")+mode+"\"}}";
++   const auto full=render(json);
++   check(difference(full,render(json,true))==0,"equal-size slide preview/export agree");
++   p.disable_buffer_memos=1;spk_set_band_render_limits(1,w*24);
++   check(difference(full,render(json))<2e-5,"auto slide levels are pinned across export bands");
++   spk_set_band_render_limits(16ll<<20,4ll<<20);p.disable_buffer_memos=0;
++  }
++  const auto metered=render(R"({"outputModel":{"mode":"lab-scan"}})");
++  const auto adjusted=render(R"({"outputModel":{"mode":"lab-scan","exposure":0.3}})");
++  check(difference(metered,adjusted)>.001,"slide scan correction affects the result");
++  check(spk::stage_timing_snapshot().stages_ms[spk::STG_FILMING_EXPOSE]==0,"slide scanner edit reuses film simulation and canonical levels");
++  double max_gpu_error=0;const auto gpu_before=spk_gpu_scan_frames();
++  for(int space=0;space<6;space++){
++   p.output_color_space=spk_color_space(space);
++   for(int encodedFlag=0;encodedFlag<2;encodedFlag++){
++    p.output_cctf_encoding=encodedFlag;
++    const std::string settings=R"({"outputModel":{"mode":"lab-scan","exposure":0.25,"cyan":0.1,"contrast":1.2}})";
++    const auto cpu=render(settings);p.gpu_export=1;
++    max_gpu_error=std::max(max_gpu_error,difference(cpu,render(settings)));
++    p.gpu_export=0;
++   }
++  }
++  check(max_gpu_error<5e-4,"positive CPU/GPU agree in all output spaces");
++  std::cout<<"POSITIVE GPU "<<film<<" max_error="<<max_gpu_error<<" scan_frames="<<(spk_gpu_scan_frames()-gpu_before)<<'\n';
++  check(spk_gpu_scan_frames()>gpu_before,"positive hook retains actual Vulkan spectral scanning");
++  p.output_cctf_encoding=0;p.output_color_space=SPK_CS_SRGB;
++ }
++ // An un-clipped direct hook proves EV can recover highlights BEFORE the final output limit.
++ auto profile=spk::require_viewing_illuminant("D50");spk::outputs::Params params;params.mode="digital";params.exposure=-1;
++ spk::outputs::PositiveScan receiver(params);double high[]={1.8,1.8,1.8};
++ spk::outputs::PositiveScan::apply(high,1,1,SPK_CS_SRGB,profile,&receiver);
++ check(std::abs(high[1]-.9)<1e-12,"no early highlight clipping in the slide operator stage");
++ return 0;
++}catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
+diff --git a/native-android/tools/negpy/slide_reference.py b/native-android/tools/negpy/slide_reference.py
+new file mode 100644
+index 0000000..6d75bd7
+--- /dev/null
++++ b/native-android/tools/negpy/slide_reference.py
+@@ -0,0 +1,39 @@
++#!/usr/bin/env python3
++"""Independent slide transmission/colour oracle plus photo and IT8 output fixtures.
++Run in the existing colour-science oracle, not the NegPy environment.
++"""
++import argparse,ctypes as C,json
++from pathlib import Path
++import numpy as np
++import colour
++from PIL import Image
++ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--library',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--fixtures',type=Path,required=True);ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);a=ap.parse_args();a.output.mkdir(parents=True,exist_ok=True)
++lib=C.CDLL(str(a.library));F=np.ctypeslib.ndpointer(np.float32,flags='C_CONTIGUOUS');I=np.ctypeslib.ndpointer(np.int32,flags='C_CONTIGUOUS')
++lib.scanner_render.argtypes=[C.c_char_p,F,C.c_int,C.c_int,C.c_char_p,C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,F,I]
++lib.scanner_film_density.argtypes=[C.c_char_p,F,C.c_int,C.c_int,C.c_char_p,F]
++assets=a.root/'engine/spektra-core/src/main/assets/spektra'
++shape=colour.SpectralShape(380,780,5);spd=colour.SDS_ILLUMINANTS['D50'].copy().align(shape).values;cmf=colour.MSDS_CMFS['CIE 1931 2 Degree Standard Observer'].copy().align(shape).values;norm=np.sum(spd*cmf[:,1]);white=colour.XYZ_to_xy(spd@cmf/norm)
++checks=[]
++def render(scene,stock,mode='digital',cs=2,encoded=0,**settings):
++ h,w=scene.shape[:2];out=np.empty_like(scene);dims=np.zeros(2,np.int32)
++ status=lib.scanner_render(str(assets).encode(),scene,w,h,json.dumps({'outputModel':{'mode':mode,**settings}}).encode(),stock.encode(),b'kodak_portra_endura',0,encoded,cs,out,dims)
++ assert status==0,(stock,mode,status)
++ assert tuple(dims)==(w,h) and np.isfinite(out).all()
++ return out
++for name,path in [('portrait','readme/banner.jpg'),('IT8','targets/it87_test_chart_2.jpg')]:
++ im=Image.open(a.fixtures/path).convert('RGB');im.thumbnail((240,180));rgb=colour.cctf_decoding(np.asarray(im,dtype=np.float64)/255,function='sRGB');scene=np.ascontiguousarray(colour.RGB_to_RGB(rgb,'sRGB','ProPhoto RGB',chromatic_adaptation_transform='CAT02'),np.float32)
++ h,w=scene.shape[:2]
++ for stock in ['kodak_ektachrome_100','fujifilm_provia_100f','fujifilm_velvia_100','negs_fujifilm_velvia_50']:
++  density=np.empty_like(scene);status=lib.scanner_film_density(str(assets).encode(),scene,w,h,stock.encode(),density);assert not status
++  d=json.loads((assets/'profiles'/f'{stock}.json').read_text())['data'];base=np.array(d['base_density'],np.float32).astype(np.float64);dye=np.array(d['channel_density'],np.float32).astype(np.float64)
++  trans=np.nan_to_num(10.**(-(density.astype(np.float64)@dye.T+base)),nan=0.)
++  xyz=(trans*spd)@cmf/norm
++  expected=colour.XYZ_to_RGB(np.maximum(xyz,0)+1e-10,'ProPhoto RGB',illuminant=white,chromatic_adaptation_transform='CAT02',apply_cctf_encoding=False)
++  for ev in [0.,-.7]:
++   actual=render(scene,stock,exposure=ev)
++   err=float(np.max(np.abs(actual-np.clip(expected*2.**ev,0,1))))
++   checks.append({'stock':stock,'fixture':name,'EV':ev,'physical_reference_error':err,'tolerance':3e-6});assert err<3e-6,checks[-1]
++  for mode in ['digital','auto-levels','lab-scan']:
++   rendered=render(scene,stock,mode,cs=0,encoded=1)
++   Image.fromarray(np.uint8(np.clip(rendered,0,1)*255)).save(a.output/f'{stock}-{name}-{mode}.png')
++(a.output/'physical-slide-checks.json').write_text(json.dumps({'status':'PASS','oracle':'colour-science '+colour.__version__,'cases':len(checks),'checks':checks,'scope':'Spectral transmission from production density taps; independent D50 integration/CAT02, no negative normalization or inversion.'},indent=2)+'\n');print(json.dumps({'status':'PASS','cases':len(checks),'max_error':max(c['physical_reference_error'] for c in checks)}))

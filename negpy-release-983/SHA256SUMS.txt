@@ -1,0 +1,5 @@
+cb12e190fe11e38b25f2bfda0e33c5eb5f4d79410f983df045ab09ffe14d19fa  Spektrafilm-v9.83.0.apk
+129be6277646e2a14133778afcaa0b794f5314d4a6af11f667c008bc9a1a9def  Spektrafilm-v9.83.0-source.zip
+eb1512ebb3affec39aeebdd355dd7b03268be07e5a24b6d7d3d92b11fe580f99  Spektrafilm-v9.83.0.patch
+10d0c8cffb5e36bbd2dea11e988ee64de732a1ae40eaf4c49765f882ef34b9dc  Spektrafilm-v9.83.0-checks.zip
+738fc761bead78b4bf17c0ad1e51e2643a883a382d095d5bb36cd39f56acaaa6  REPORT.md
