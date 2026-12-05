@@ -1,0 +1,424 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index 83f867e..8503299 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 151
+-        versionName = "9.81"
++        versionCode = 152
++        versionName = "9.82"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/main/AndroidManifest.xml b/native-android/app/src/main/AndroidManifest.xml
+index 61484b8..3ecba8f 100644
+--- a/native-android/app/src/main/AndroidManifest.xml
++++ b/native-android/app/src/main/AndroidManifest.xml
+@@ -16,6 +16,8 @@
+          slower (measured 13894 ms -> 55631 ms on a 12.5 MP export), and becomes a
+          kill candidate for Samsung's device-health manager. ExportForegroundService
+          holds the process in the foreground scheduling group while it renders. -->
++    <!-- Export's process-owned partial wake lock keeps the CPU awake with the screen off. -->
++    <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <!-- API 35+: export runs as mediaProcessing (ExportForegroundService.foregroundServiceTypeFor). -->
+@@ -130,6 +132,7 @@
+         <service
+             android:name=".ExportForegroundService"
+             android:exported="false"
++            android:stopWithTask="false"
+             android:foregroundServiceType="dataSync|mediaProcessing" />
+ 
+         <!-- Working copies of photos shared to the app with only a temporary grant (#508,
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/ExportForegroundService.kt b/native-android/app/src/main/java/com/spectrafilm/app/ExportForegroundService.kt
+index 34ae661..cda8868 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/ExportForegroundService.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/ExportForegroundService.kt
+@@ -101,8 +101,8 @@ internal fun exportForegroundStopDecision(
+  * ## Ownership split
+  *
+  * It runs no rendering code of its own. [ExportWorkRuntime]'s process-owned coroutine
+- * owns the export across Activity recreation; this service only holds the process's
+- * lifecycle/scheduling class while that work runs. The service therefore remains off
++ * owns the export across Activity recreation and its partial CPU wake lock (ExportWakeLock).
++ * This service only holds the process's lifecycle/scheduling class while that work runs. The service therefore remains off
+  * the render path and carries no image-parity risk.
+  *
+  * Every failure path is swallowed: an export that would have succeeded slowly must
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/ExportWakeLock.kt b/native-android/app/src/main/java/com/spectrafilm/app/ExportWakeLock.kt
+new file mode 100644
+index 0000000..cee1dc9
+--- /dev/null
++++ b/native-android/app/src/main/java/com/spectrafilm/app/ExportWakeLock.kt
+@@ -0,0 +1,112 @@
++/* Spektrafilm — screen-off export CPU lifetime. GPLv3. */
++package com.spectrafilm.app
++
++import android.content.Context
++import android.os.PowerManager
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++
++// A platform timeout bounds an orphaned lock; renewal supports long batch exports.
++internal const val EXPORT_CPU_TIMEOUT_MS = 10L * 60L * 1000L
++internal const val EXPORT_CPU_RENEW_MS = 3L * 60L * 1000L
++
++internal interface ExportCpuLease : AutoCloseable {
++    fun renew()
++}
++
++/** Keeps the CPU running while the display is off. Never asks the display to stay on. */
++internal class ExportWakeLockLease private constructor(
++    private val wakeLock: PowerManager.WakeLock,
++) : ExportCpuLease {
++    private var closed = false
++
++    @Synchronized override fun renew() {
++        if (closed) return
++        try {
++            // Non-reference-counted acquisition refreshes the timeout rather than
++            // accumulating holds that would need one release for every renewal.
++            wakeLock.acquire(EXPORT_CPU_TIMEOUT_MS)
++        } catch (failure: RuntimeException) {
++            Diag.w("export CPU wake lock unavailable: ${failure.javaClass.simpleName}")
++        }
++    }
++
++    @Synchronized override fun close() {
++        if (closed) return
++        closed = true
++        try {
++            // The platform may already have released it at the safety timeout.
++            if (wakeLock.isHeld) wakeLock.release()
++        } catch (failure: RuntimeException) {
++            Diag.w("export CPU wake lock release failed: ${failure.javaClass.simpleName}")
++        }
++    }
++
++    companion object {
++        fun acquire(context: Context): ExportCpuLease = try {
++            val power = context.applicationContext.getSystemService(PowerManager::class.java)
++            if (power == null) {
++                Diag.w("export CPU wake lock unavailable: no PowerManager")
++                NoExportCpuLease
++            } else {
++                val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Spektrafilm:Export")
++                lock.setReferenceCounted(false)
++                ExportWakeLockLease(lock).also { it.renew() }
++            }
++        } catch (failure: RuntimeException) {
++            // Foreground service/runtime still export if an OEM refuses the lock.
++            Diag.w("export CPU wake lock creation failed: ${failure.javaClass.simpleName}")
++            NoExportCpuLease
++        }
++    }
++}
++
++private object NoExportCpuLease : ExportCpuLease {
++    override fun renew() = Unit
++    override fun close() = Unit
++}
++
++/**
++ * Owns an already-acquired lease until the actual work completes, including cancellation
++ * before dispatch. Neither Activity STOP nor Service destruction owns this lease. Every
++ * run has its own token, so old completion cannot release a newer export's CPU protection.
++ */
++internal fun launchAwakeExport(
++    scope: CoroutineScope,
++    lease: ExportCpuLease,
++    renewEveryMillis: Long = EXPORT_CPU_RENEW_MS,
++    work: suspend () -> Unit,
++): Job {
++    fun release() {
++        runCatching { lease.close() }
++            .onFailure { Diag.w("export CPU lease cleanup failed: ${it.javaClass.simpleName}") }
++    }
++    try {
++        require(renewEveryMillis > 0)
++        val job = scope.launch {
++            coroutineScope {
++                val renewer = launch {
++                    while (isActive) {
++                        delay(renewEveryMillis)
++                        runCatching { lease.renew() }
++                            .onFailure { Diag.w("export CPU lease renewal failed: ${it.javaClass.simpleName}") }
++                    }
++                }
++                try {
++                    work()
++                } finally {
++                    renewer.cancel()
++                }
++            }
++        }
++        job.invokeOnCompletion { release() }
++        return job
++    } catch (failure: Throwable) {
++        release()
++        throw failure
++    }
++}
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/ExportWorkRuntime.kt b/native-android/app/src/main/java/com/spectrafilm/app/ExportWorkRuntime.kt
+index 0ab8a37..21ec79c 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/ExportWorkRuntime.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/ExportWorkRuntime.kt
+@@ -200,7 +200,10 @@ internal object ExportWorkRuntime {
+         mutableProgress.value = 0f
+         mutableState.value = ExportRuntimeState.Running(runId, format, sourceIdentity)
+         ExportForegroundService.start(appContext, runId, startedAtMillis)
+-        val job = scope.launch {
++        // A foreground service protects process priority, not CPU suspend. Acquire
++        // synchronously and let the job own release even if cancelled before dispatch.
++        val cpuLease = ExportWakeLockLease.acquire(appContext)
++        val job = launchAwakeExport(scope, cpuLease) {
+             // GPU buffers grown by earlier previews or a previous export would otherwise
+             // still hold budget the full-res render needs (#258: ~470 MB of 512 MB). No-op
+             // without a GPU context or while a preview frame holds the context.
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/ExportCpuLifetimeTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/ExportCpuLifetimeTest.kt
+new file mode 100644
+index 0000000..c735d51
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/ExportCpuLifetimeTest.kt
+@@ -0,0 +1,110 @@
++package com.spectrafilm.app
++
++import java.util.concurrent.atomic.AtomicInteger
++import kotlin.coroutines.CoroutineContext
++import kotlinx.coroutines.*
++import org.junit.Assert.*
++import org.junit.Test
++
++class ExportCpuLifetimeTest {
++    private class Lease : ExportCpuLease {
++        val renewals = AtomicInteger()
++        val releases = AtomicInteger()
++        val renewed = CompletableDeferred<Unit>()
++        override fun renew() { renewals.incrementAndGet(); renewed.complete(Unit) }
++        override fun close() { releases.incrementAndGet() }
++    }
++
++    @Test fun successfulWorkReleasesBeforeAnyUiClaimsTheResult() = runBlocking {
++        val lease = Lease()
++        var worked = false
++        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
++        try {
++            val job = launchAwakeExport(scope, lease) { assertEquals(0, lease.releases.get()); worked = true }
++            job.join()
++            assertTrue(worked)
++            assertEquals(1, lease.releases.get())
++        } finally { scope.cancel() }
++    }
++
++    @Test fun failedWorkDoesNotLeakCpuProtection() = runBlocking {
++        val lease = Lease()
++        val observed = CompletableDeferred<Throwable>()
++        val failure = IllegalStateException("encoder failed")
++        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> observed.complete(e) })
++        try {
++            val job = launchAwakeExport(scope, lease) { throw failure }
++            job.join()
++            // Coroutine stack-trace recovery may copy the exception object.
++            val reported = withTimeout(5000) { observed.await() }
++            assertEquals(failure.javaClass, reported.javaClass)
++            assertEquals(failure.message, reported.message)
++            assertEquals(1, lease.releases.get())
++        } finally { scope.cancel() }
++    }
++
++    @Test fun cancellationReleasesAfterCleanupAndStopsRenewals() = runBlocking {
++        val lease = Lease()
++        var cleaned = false
++        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
++        try {
++            val job = launchAwakeExport(scope, lease, renewEveryMillis = 1) {
++                try { awaitCancellation() } finally { assertEquals(0, lease.releases.get()); cleaned = true }
++            }
++            withTimeout(5000) { lease.renewed.await() }
++            job.cancelAndJoin()
++            assertTrue(cleaned)
++            assertEquals(1, lease.releases.get())
++            val renewals = lease.renewals.get()
++            delay(10)
++            assertEquals(renewals, lease.renewals.get())
++        } finally { scope.cancel() }
++    }
++
++    @Test fun cancellationBeforeDispatchStillReleasesWithoutStartingWork() = runBlocking {
++        val queue = ArrayDeque<Runnable>()
++        val dispatcher = object : CoroutineDispatcher() {
++            override fun dispatch(context: CoroutineContext, block: Runnable) { queue.addLast(block) }
++        }
++        val scope = CoroutineScope(SupervisorJob() + dispatcher)
++        val lease = Lease()
++        var worked = false
++        try {
++            val job = launchAwakeExport(scope, lease) { worked = true }
++            job.cancel()
++            while (queue.isNotEmpty()) queue.removeFirst().run()
++            job.join()
++            assertFalse(worked)
++            assertEquals(1, lease.releases.get())
++        } finally { scope.cancel() }
++    }
++
++    @Test fun longBatchRenewsUntilAllWorkCompletes() = runBlocking {
++        val lease = Lease()
++        val finish = CompletableDeferred<Unit>()
++        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
++        try {
++            val job = launchAwakeExport(scope, lease, renewEveryMillis = 1) { finish.await() }
++            withTimeout(5000) { lease.renewed.await() }
++            assertEquals(0, lease.releases.get())
++            assertFalse(job.isCompleted)
++            finish.complete(Unit)
++            job.join()
++            assertEquals(1, lease.releases.get())
++        } finally { scope.cancel() }
++    }
++
++    @Test fun completingAnOlderExportCannotReleaseANewerLease() = runBlocking {
++        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
++        val old = Lease(); val next = Lease()
++        val finishOld = CompletableDeferred<Unit>(); val finishNext = CompletableDeferred<Unit>()
++        try {
++            val oldJob = launchAwakeExport(scope, old) { finishOld.await() }
++            val newJob = launchAwakeExport(scope, next) { finishNext.await() }
++            finishOld.complete(Unit); oldJob.join()
++            assertEquals(1, old.releases.get()); assertEquals(0, next.releases.get())
++            finishNext.complete(Unit); newJob.join()
++            assertEquals(1, next.releases.get())
++        } finally { scope.cancel() }
++    }
++}
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/ExportForegroundServiceTypeTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/ExportForegroundServiceTypeTest.kt
+index 4093635..2453ff9 100644
+--- a/native-android/app/src/test/java/com/spectrafilm/app/ExportForegroundServiceTypeTest.kt
++++ b/native-android/app/src/test/java/com/spectrafilm/app/ExportForegroundServiceTypeTest.kt
+@@ -90,9 +90,11 @@ class ExportForegroundServiceTypeTest {
+             .single { it.getAttributeNS(android, "name") == ".ExportForegroundService" }
+         val types = service.getAttributeNS(android, "foregroundServiceType").split('|').toSet()
+         assertEquals(setOf("dataSync", "mediaProcessing"), types)
++        assertEquals("false", service.getAttributeNS(android, "stopWithTask"))
+ 
+         val permissions = elements(manifest, "uses-permission").map { it.getAttributeNS(android, "name") }.toSet()
+         for (p in listOf(
++            "android.permission.WAKE_LOCK",
+             "android.permission.FOREGROUND_SERVICE",
+             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+             "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/ExportWakeLockTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/ExportWakeLockTest.kt
+new file mode 100644
+index 0000000..f841454
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/ExportWakeLockTest.kt
+@@ -0,0 +1,57 @@
++package com.spectrafilm.app
++
++import android.content.Context
++import android.os.Looper
++import android.os.PowerManager
++import java.time.Duration
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.Shadows.shadowOf
++import org.robolectric.annotation.Config
++import org.robolectric.shadows.ShadowPowerManager
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk=[35])
++class ExportWakeLockTest {
++    private val context: Context get() = RuntimeEnvironment.getApplication()
++
++    @Test fun screenOffDoesNotDropTheLeaseAndOneReleaseBalancesRepeatedRenewals() {
++        val power = context.getSystemService(PowerManager::class.java)
++        val lease = ExportWakeLockLease.acquire(context)
++        val lock = ShadowPowerManager.getLatestWakeLock()
++        assertTrue(lock.isHeld)
++        assertFalse(shadowOf(lock).isReferenceCounted)
++        shadowOf(power).setIsInteractive(false)
++        assertFalse(power.isInteractive)
++        lease.renew(); lease.renew()
++        assertTrue(lock.isHeld)
++        lease.close()
++        assertFalse(lock.isHeld)
++        lease.close(); lease.renew()
++        assertFalse("closed work cannot reacquire the CPU", lock.isHeld)
++    }
++
++    @Test fun abandonedLockExpiresAndLateCleanupIsSafe() {
++        val lease = ExportWakeLockLease.acquire(context)
++        val lock = ShadowPowerManager.getLatestWakeLock()
++        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(EXPORT_CPU_TIMEOUT_MS + 1))
++        assertFalse("an orphaned export must not hold the CPU forever", lock.isHeld)
++        lease.close(); lease.renew()
++        assertFalse(lock.isHeld)
++    }
++
++    @Test fun renewingBeforeExpiryExtendsProtectionButFinishingReleasesIt() {
++        val lease = ExportWakeLockLease.acquire(context)
++        val lock = ShadowPowerManager.getLatestWakeLock()
++        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(EXPORT_CPU_TIMEOUT_MS - 1000))
++        assertTrue(lock.isHeld)
++        lease.renew()
++        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000))
++        assertTrue("renewal must extend past the original timeout", lock.isHeld)
++        lease.close()
++        assertFalse(lock.isHeld)
++    }
++}
+diff --git a/native-android/docs/BACKGROUND_EXPORT_982.md b/native-android/docs/BACKGROUND_EXPORT_982.md
+new file mode 100644
+index 0000000..b499b14
+--- /dev/null
++++ b/native-android/docs/BACKGROUND_EXPORT_982.md
+@@ -0,0 +1,38 @@
++# SpektraFilm 9.82 — экспорт с выключенным экраном
++
++База: 9.81, коммит `9040c7f07aa66f627385a867fc85739f3c0c61c3`.
++
++## Подтверждённый недостаток
++
++Экспорт уже выполняется в process-owned `ExportWorkRuntime`, а не в coroutine scope Activity. Одиночный экспорт, пакетная обработка и экспорт из библиотеки используют этот исполнитель. `ExportForegroundService` обеспечивает приоритет процесса и уведомление; обработка не отменяется событием Activity ON_STOP.
++
++Однако в приложении отсутствовали разрешение `WAKE_LOCK` и частичное удержание процессора. Foreground service сам по себе не запрещает CPU переходить в сон при погашенном экране. Это конкретный недостаток прежнего исполнения; пользовательский телефон не подключён, поэтому его точный сценарий приостановки физически не воспроизводился.
++
++## Изменения
++
++- В manifest добавлено обычное разрешение `android.permission.WAKE_LOCK`. Оно не требует отдельного системного диалога пользователю. У ExportForegroundService явно указан `stopWithTask=false`.
++- Перед запуском принятого задания синхронно захватывается `PowerManager.PARTIAL_WAKE_LOCK`. Это удержание CPU: экран может гаснуть, принудительное включение дисплея не используется.
++- Владелец удержания — фактическое задание `ExportWorkRuntime`, а не Activity и не Service. Поэтому прекращение наблюдения за UI или пересоздание Activity не освобождает его преждевременно.
++- Длинный пакет продлевает захват каждые 3 минуты. Каждый захват имеет платформенный тайм-аут 10 минут, чтобы осиротевшее удержание не оставалось бессрочным.
++- Блокировка нерекурсивная (`setReferenceCounted(false)`): продления не накапливают обязательные release. Методы продления/закрытия синхронизированы; после close повторный renew не захватывает CPU заново.
++- Completion callback освобождает удержание после реального завершения, ошибки или отмены, в том числе отмены до первого dispatch. Очистка задания завершается до освобождения; ждать, пока UI заберёт результат, не требуется.
++- Каждый экспорт получает свой объект/токен. Завершение предыдущей задачи не может снять удержание следующей.
++- Отказ платформы захватить/продлить блокировку логируется и не ломает сам экспорт. Существующая foreground-служба и уведомление остаются. Приложение не запрашивает исключение из оптимизации батареи.
++
++Общий исполнитель используется редактором и библиотекой; batch и half-frame выполняются внутри того же задания. Алгоритмы декодирования, цветовой обработки, сканирования, форматы и полноразмерный экспорт не менялись. Исправления памяти и обратимый общий сброс из 9.81 сохранены.
++
++## Проверки
++
++`ExportCpuLifetimeTest`: успешное завершение, ошибка кодировщика, отмена после начала с завершением очистки, отмена до dispatch, продление длинного задания, независимость токенов разных запусков.
++
++`ExportWakeLockTest` (Robolectric Android API 35): удержание при `isInteractive=false`, повторные продления с одним release, невозможность повторного захвата после close, автоматическое истечение тайм-аута и безопасная поздняя очистка, продление за пределы исходного тайм-аута.
++
++`ExportForegroundServiceTypeTest`: разрешения и типы foreground service для Android 24–37, WAKE_LOCK и stopWithTask. Также выполняются существующие наборы экспорта, пакетной обработки, библиотеки, сброса и истории. Фактические количества и результаты находятся в android-tests.json, лог сборки — рядом с отчётом.
++
++APK имеет пакет app.spektrafilm.lab, versionName 9.82, versionCode 152; подписывается тем же ключом, что 9.81. Перед выдачей проверяются подпись, ZIP CRC, выравнивание и полное скачивание по публичной ссылке.
++
++## Границы проверки
++
++Robolectric моделирует API и жизненный цикл WakeLock, но не физический сон процессора или Doze конкретного телефона. Подключённого Android-устройства/эмулятора в этом запуске нет. Настоящее длительное испытание с заблокированным экраном остаётся непроверенным.
++
++Foreground service и частичный WakeLock — стандартный механизм такого экспорта; они не обещают скорость как у открытого приложения, не отменяют системные квоты Android на длительные mediaProcessing/dataSync-службы и не гарантируют продолжение после принудительной остановки/убийства процесса системой или производителем. Не добавлен механизм перезапуска потерянного процесса: существующие журналирование и восстановление MediaStore сохранены.

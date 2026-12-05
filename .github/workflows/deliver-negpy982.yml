@@ -1,0 +1,48 @@
+name: Deliver verified background export APK
+on:
+  push:
+    branches: [deliver-spektrafilm-negpy-982-ce1e0e2]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate source and complete APK payloads
+        run: |
+          python3 - <<'CHECK'
+          import json,hashlib,zipfile
+          from pathlib import Path
+          root=Path('negpy-release-982')
+          for name,meta in json.loads((root/'manifest.json').read_text()).items():
+              p=root/name
+              assert p.stat().st_size==meta['bytes']
+              with p.open('rb') as f: assert hashlib.file_digest(f,'sha256').hexdigest()==meta['sha256']
+              if name.endswith(('.apk','.zip')):
+                  with zipfile.ZipFile(p) as z: assert z.testzip() is None
+          CHECK
+      - name: Publish separate scanner prerelease without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! gh release view v9.82.0 >/dev/null 2>&1; then
+            gh release create v9.82.0 --target 82e8c13186531d796e95132a1c39cc6331c29e58 --prerelease --latest=false --title 'Spektrafilm Lab 9.82 — Screen-off background export · ARM64' --notes-file negpy-release-982/notes.md
+          fi
+          python3 -c "import json; print('\n'.join(json.load(open('negpy-release-982/manifest.json'))))" > /tmp/scanner-assets.txt
+          while IFS= read -r name; do
+            if ! gh release view v9.82.0 --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              gh release upload v9.82.0 "negpy-release-982/$name"
+            fi
+          done < /tmp/scanner-assets.txt
+      - name: Download the complete release APK and verify SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir downloaded
+          gh release download v9.82.0 --pattern Spektrafilm-v9.82.0.apk --dir downloaded
+          echo 'ce1e0e25560733071cb998e717ba146d4fcd2195ec108d2913bc61913fdbcb66  downloaded/Spektrafilm-v9.82.0.apk' | sha256sum --check
