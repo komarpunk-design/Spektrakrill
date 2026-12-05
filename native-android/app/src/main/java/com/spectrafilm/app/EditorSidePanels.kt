@@ -180,7 +180,7 @@ internal fun SourcePanel(
             onClick = { confirmReset = true },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(R.string.editor_source_reset_edits))
+            Text(stringResource(R.string.editor_clear_saved_recipe))
         }
         if (confirmReset) {
             AlertDialog(
@@ -191,7 +191,7 @@ internal fun SourcePanel(
                     TextButton(
                         onClick = { confirmReset = false; onResetEdits() },
                     ) {
-                        Text(stringResource(R.string.editor_source_reset_edits))
+                        Text(stringResource(R.string.editor_clear_saved_recipe))
                     }
                 },
                 dismissButton = {

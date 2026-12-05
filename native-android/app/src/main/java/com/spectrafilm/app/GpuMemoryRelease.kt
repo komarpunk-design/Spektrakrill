@@ -26,6 +26,16 @@ internal fun releaseGpuAfterFullResRender(reason: String) {
         .onFailure { Diag.w("gpu resource release after $reason failed: ${it.message}") }
 }
 
+/** RAW admission must also reclaim CPU film/grain/scanner caches, not only Vulkan. */
+internal fun reclaimProcessingMemory(reason: String) {
+    runCatching { EngineHolder.releaseProcessingCaches() }
+        .onSuccess { Diag.i("CPU processing caches released for $reason") }
+        .onFailure { Diag.w("CPU cache release failed: ${it.message}") }
+    releaseGpuAfterFullResRender(reason)
+    Runtime.getRuntime().gc()
+    Diag.i("processing memory reclaimed for $reason; budget=${memoryBudgetSnapshotForLog()}")
+}
+
 /** True for the failures a reclaim can plausibly cure: budget denial or a native/ART OOM. */
 internal fun isMemoryExhaustion(failure: Throwable): Boolean =
     failure is OutOfMemoryError ||
@@ -50,8 +60,7 @@ internal fun memoryBudgetSnapshotForLog(): String =
 internal suspend fun <T> retryOnceAfterMemoryReclaim(
     reason: String,
     reclaim: () -> Unit = {
-        releaseGpuAfterFullResRender("$reason out of memory")
-        Runtime.getRuntime().gc()
+        reclaimProcessingMemory("$reason out of memory")
     },
     log: (String) -> Unit = { Diag.w(it) },
     snapshot: () -> String = ::memoryBudgetSnapshotForLog,

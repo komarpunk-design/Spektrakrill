@@ -11,8 +11,7 @@ import com.spectrafilm.engine.SpektraEngine
 /**
  * Process-scoped owner of the single native [SpektraEngine].
  *
- * The engine is immutable after construction — it only holds read-only bundled
- * profiles + LUTs, and its `simulate` path has no shared mutable state — so one
+ * The engine shares read-only profiles and synchronized processing caches. One
  * instance is reused for the whole process across Activity recreations
  * (configuration changes, returning from background, etc.).
  *
@@ -40,6 +39,9 @@ object EngineHolder {
      */
     fun tcLutCacheStatsJson(): String = instance?.tcLutCacheStatsJson()
         ?: """{"schema":"spk.tc_lut_cache.v1","status":"engine_not_initialized"}"""
+
+    /** Reclaim idle processing buffers without creating an engine just to trim it. */
+    fun releaseProcessingCaches() { instance?.releaseProcessingCaches() }
 
     /**
      * Return the shared engine, creating it on first use. Heavy on the first call

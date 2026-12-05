@@ -8,7 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * Keep the ordinary proxy path. On a typed memory refusal, reclaim idle GPU buffers and
+ * Keep the ordinary proxy path. On a typed memory refusal, reclaim idle CPU/GPU processing buffers and
  * retry LibRaw once with the SAME measured, held reservation used by export. The output
  * remains capped by the caller's preview edge. No reservation means no enlarged retry;
  * cancellation and unrelated decode failures never invoke the second route.
@@ -16,8 +16,7 @@ import kotlinx.coroutines.ensureActive
 internal suspend fun <T> decodeRawPreviewWithMemoryAdmission(
     admit: () -> RawDecodeAdmission,
     reclaim: () -> Unit = {
-        releaseGpuAfterFullResRender("RAW preview admission")
-        Runtime.getRuntime().gc()
+        reclaimProcessingMemory("RAW preview admission")
     },
     log: (String) -> Unit = { Diag.w(it) },
     decode: suspend (admittedBytes: Long) -> T,

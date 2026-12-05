@@ -457,6 +457,10 @@ spk_status spk_engine_set_user_profiles_dir(spk_engine*, const char* dir);
 /* Drop a cached profile + filming LUTs so a replaced user JSON is re-read. */
 spk_status spk_engine_forget_profile(spk_engine*, const char* id);
 
+/* Release reusable CPU processing buffers without changing profiles or parameters.
+ * Active renders retain their own storage; cache mutexes protect concurrent callers. */
+spk_status spk_engine_release_processing_caches(spk_engine*);
+
 /* Stable shipping diagnostics for the bounded filming tc_lut memo. Writes one
  * NUL-terminated `spk.tc_lut_cache.v1` JSON object and returns bytes excluding
  * NUL. `cap` must be at least 2048; invalid arguments or insufficient capacity

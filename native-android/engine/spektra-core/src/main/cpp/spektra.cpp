@@ -5020,6 +5020,31 @@ spk_status spk_engine_forget_profile(spk_engine* eng, const char* id) {
     return SPK_OK;
 }
 
+spk_status spk_engine_release_processing_caches(spk_engine* eng) {
+    if (!eng) return SPK_ERR_BAD_ARGS;
+    {
+        std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
+        auto release = [](spk_engine::FilmMemoSlot& slot) {
+            slot.entry = {}; slot.valid = false; slot.key = 0;
+        };
+        for (auto& slot : eng->film_memo) release(slot);
+        for (auto& slot : eng->grain_memo) release(slot);
+        for (auto& slot : eng->negpy_film_memo) release(slot);
+        for (auto& slot : eng->negpy_grain_memo) release(slot);
+        release(eng->print_density_memo);
+    }
+    spk::negpy::clear_cache(eng->negpy_cache);
+    {
+        std::lock_guard<std::mutex> lock(eng->cache_mutex);
+        eng->tc_lut_cache.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(eng->pointwise_cache_mutex);
+        eng->pointwise_prepared.reset();
+    }
+    return SPK_OK;
+}
+
 int spk_engine_tc_lut_cache_stats_json(spk_engine* eng, char* buf, int cap) {
     constexpr int kRequiredCapacity = 2048;
     if (!eng || !buf || cap < kRequiredCapacity) {

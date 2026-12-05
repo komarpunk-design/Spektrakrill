@@ -619,6 +619,10 @@ class SpektraEngine private constructor(
         nativeListProfiles(leasedHandle).split('\n').filter { it.isNotBlank() }
     }
 
+    /** Drop reusable CPU buffers under memory pressure; never closes active image leases. */
+    fun releaseProcessingCaches() =
+        withEngineLease("releaseProcessingCaches", ::nativeReleaseProcessingCaches)
+
     /** Stable `spk.tc_lut_cache.v1` shipping diagnostics for this engine. */
     fun tcLutCacheStatsJson(): String =
         withEngineLease("tcLutCacheStatsJson", ::nativeTcLutCacheStatsJson)
@@ -750,6 +754,7 @@ class SpektraEngine private constructor(
     // --- native bridge (see spektra_jni.cpp) ---
     private external fun nativeDestroy(handle: Long)
     private external fun nativeListProfiles(handle: Long): String
+    private external fun nativeReleaseProcessingCaches(handle: Long)
     private external fun nativeTcLutCacheStatsJson(handle: Long): String
     private external fun nativeSimulate(
         handle: Long, inBuf: ByteBuffer, w: Int, h: Int, inCs: String,

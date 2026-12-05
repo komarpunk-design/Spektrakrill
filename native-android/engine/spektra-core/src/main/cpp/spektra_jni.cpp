@@ -1180,6 +1180,17 @@ JNI(jstring, nativeListProfiles)(JNIEnv* env, jobject /*thiz*/, jlong handle) tr
     return nullptr;
 }
 
+JNI(void, nativeReleaseProcessingCaches)(JNIEnv* env, jobject /*thiz*/, jlong handle) try {
+    if (spk_engine_release_processing_caches(reinterpret_cast<spk_engine*>(handle)) != SPK_OK)
+        throw_runtime(env, "spektra: engine handle is null");
+} catch (const std::bad_alloc&) {
+    throw_native_oom(env);
+} catch (const std::exception& e) {
+    throw_cpp_exception(env, e);
+} catch (...) {
+    throw_unknown_cpp_exception(env);
+}
+
 JNI(jstring, nativeTcLutCacheStatsJson)(JNIEnv* env, jobject /*thiz*/,
                                         jlong handle) try {
     spk_engine* eng = reinterpret_cast<spk_engine*>(handle);

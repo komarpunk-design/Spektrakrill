@@ -2,6 +2,7 @@
 #include "spektra.h"
 #include "profiles/json_min.h"
 #include "runtime/stage_timer.h"
+#include "runtime/memory_budget.h"
 #include <vector>
 #include <string>
 #include <cmath>
@@ -43,6 +44,18 @@ int main(int argc,char** argv)try {
         check(stats.operators[spk::STG_NEGPY_FRAME].cache_hits>0&&stats.operators[spk::STG_NEGPY_FRAME].cache_misses==0,"scanner edit reuses full-frame exposure");
         check(stats.operators[spk::STG_NEGPY_SPECTRAL].cache_hits>0,"scanner edit reuses normalized transmission");
     }
+    const auto cache_domain = static_cast<size_t>(spk::memory::MemoryDomain::Cache);
+    const auto before_trim = spk::memory::process_memory_budget().snapshot().domains[cache_domain].current_bytes;
+    check(before_trim > 0, "processing buffers actually hold memory");
+    check(spk_engine_release_processing_caches(engine)==SPK_OK, "CPU processing caches can be released");
+    const auto after_trim = spk::memory::process_memory_budget().snapshot().domains[cache_domain].current_bytes;
+    check(after_trim < before_trim, "reclaim returns cached bytes to RAW admission budget");
+    std::cout << "CPU cache reclaim: " << before_trim << " -> " << after_trim << " bytes\n";
+    check(render(base)==reference, "cache reclaim preserves exact pixels");
+    check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0, "reclaim rebuilds canonical scanner context");
+    check(render(base)==reference, "warm renders remain exact after reclaim");
+    check(spk::stage_timing_snapshot().stages_ms[spk::STG_FILMING_EXPOSE]==0, "reclaim does not disable subsequent caching");
+    check(spk_engine_release_processing_caches(nullptr)==SPK_ERR_BAD_ARGS, "null reclaim handle fails safely");
     pixels[0]+=.3f;const auto changed=render(base);
     check(changed!=reference,"in-place source mutation invalidates caches");
     check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0,"source mutation invalidates the frame meter");
@@ -63,5 +76,12 @@ int main(int argc,char** argv)try {
     check(spk_engine_forget_profile(engine,p.film_profile)==SPK_OK,"profile invalidation succeeds");
     (void)render(base);
     check(spk::stage_timing_snapshot().operators[spk::STG_NEGPY_FRAME].cache_misses>0,"profile invalidation clears NegPy contexts too");
+    p.grain_active=0;
+    for (const char* mode : {"noritsu-ls600", "lab-scan"}) {
+        const std::string settings=std::string("{\"outputModel\":{\"mode\":\"")+mode+"\"}}";
+        const auto before=render(settings);
+        check(spk_engine_release_processing_caches(engine)==SPK_OK, "legacy receiver cache release succeeds");
+        check(render(settings)==before, "Noritsu/Lab Scan pixels stay identical after CPU reclaim");
+    }
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

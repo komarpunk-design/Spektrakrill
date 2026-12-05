@@ -1303,7 +1303,8 @@ internal fun EditorScreen(
         acceptDrop = acceptDrop,
         onDropImage = { onImageDrop(it) },
         topBar = { wide ->
-            if (!viewerUi.chromeHidden) EditorTopBar(
+            if (!viewerUi.chromeHidden) Column {
+            EditorTopBar(
                 canUndo = editHistory.canUndo || cropDraft?.touched == true,
                 canRedo = editHistory.canRedo && cropDraft?.touched != true,
                 onUndo = { doUndo() },
@@ -1371,6 +1372,23 @@ internal fun EditorScreen(
                 exportSaved = exportDone,
                 onShare = { closeCrop(); requestShare() },
             )
+            key(sourceUri) {
+                EditorResetAction(enabled = recipeReady && !exportInFlight) {
+                    closeCrop()
+                    if (session.resetProcessing(settings, profiles)) {
+                        presetVm.onAction(PresetAction.ClearAmount)
+                        presetVm.onAction(PresetAction.Select(""))
+                        liveCursorMutated = true
+                        previewTick++
+                        status = ctx.getString(R.string.editor_reset_processing_done)
+                        scope.launch {
+                            snackbarHost.currentSnackbarData?.dismiss()
+                            snackbarHost.showSnackbar(ctx.getString(R.string.editor_reset_processing_done))
+                        }
+                    }
+                }
+            }
+            }
         },
         body = { wide, foldingFeature ->
             EditorBody(

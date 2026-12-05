@@ -212,6 +212,22 @@ internal class EditorSession(
         committedSnapshot.value = snap
     }
 
+    /** Reset every processing field as one immediately undoable edit, including an unsettled drag. */
+    fun resetProcessing(settings: AppSettings, profiles: List<String>): Boolean {
+        // Flush the live edit first: otherwise undoing the reset and then an
+        // unsettled slider would skip its previous committed value.
+        settle()
+        val before = snapshot()
+        Recipes.resetToDefaults(params, settings, profiles)
+        rotation.value = SourceRotation.NONE
+        val after = snapshot()
+        if (after == before) return false
+        history.push(before)
+        committedSnapshot.value = after
+        restoring.value = true
+        return true
+    }
+
     /** One undo step: restores and returns the target, or null when there is nothing to undo. */
     fun undo(): EditSnapshot? = history.undo(snapshot())?.also(::restore)
 

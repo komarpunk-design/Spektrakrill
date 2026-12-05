@@ -3,4 +3,9 @@
 <resources>
     <string name="app_name">Spektrafilm</string>
     <string name="batch_waiting_for_cooling">Waiting for the device to cool · export quality is preserved</string>
+    <string name="editor_reset_processing">Сбросить обработку</string>
+    <string name="editor_reset_processing_confirm">Сбросить всё</string>
+    <string name="editor_reset_processing_body">Вернуть все параметры обработки к начальным значениям, включая выбор плёнки, сканера, эффекты, кадрирование и поворот? Исходное фото и сохранённые пресеты сохранятся. Сброс можно отменить стрелкой «Отменить».</string>
+    <string name="editor_reset_processing_done">Обработка сброшена. Вернуть настройки можно стрелкой «Отменить».</string>
+    <string name="editor_clear_saved_recipe">Очистить сохранённый рецепт и историю</string>
 </resources>
