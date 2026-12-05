@@ -11,6 +11,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
+internal val SLIDE_SCAN_RECEIVER_MODES = setOf("digital", "auto-levels", "lab-scan")
+internal fun slideScanReceiver(mode: String, reversal: Boolean): String =
+    if (reversal && mode in SCAN_RECEIVER_MODES && mode !in SLIDE_SCAN_RECEIVER_MODES) "digital" else mode
+
 internal val NEGPY_SCANNER_MODES = listOf("negpy-frontier", "negpy-nikon-ls5000", "negpy-pakon")
 internal val SCAN_RECEIVER_MODES = NEGPY_SCANNER_MODES + listOf("lab-scan", "noritsu-ls600", "digital", "auto-levels", "nikon-scan")
 internal val NORITSU_GRADATION_KEYS = listOf("noritsuGamma", "noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
@@ -115,14 +119,15 @@ internal fun ScanWorkspace(s: ParamsState) {
     val stock = remember(ctx, s.filmProfile) { LabCatalog.initialize(ctx); LabCatalog.stock(s.filmProfile) }
     val navigate = LocalPhotoNavigate.current
     val workflow = s.labString("workflow", "normal")
-    val mode = s.labString("outputModel.mode", "paper")
+    val storedMode = s.labString("outputModel.mode", "paper")
+    val reversal = StockCatalog.isReversalFilm(ctx, s.filmProfile) || stock?.optString("type") == "positive"
+    val mode = slideScanReceiver(storedMode, reversal)
     val noritsu = mode == "noritsu-ls600"
     val negpy = mode in NEGPY_SCANNER_MODES
     val profileActive = noritsu && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
     val monochrome = stock?.optBoolean("monochrome") == true
     val automatic = s.labValue("outputModel.autoSetup") as? Boolean ?: true
-    val reversal = StockCatalog.isReversalFilm(ctx, s.filmProfile) || stock?.optString("type") == "positive"
-    val modes = listOf(
+    val allModes = listOf(
         "lab-scan" to "Lab Scan · характер минилаба",
         "noritsu-ls600" to "Noritsu LS-600 · реконструкция",
         "nikon-scan" to "Nikon Scan · модель v2 (эксперимент)",
@@ -132,6 +137,7 @@ internal fun ScanWorkspace(s: ParamsState) {
         "digital" to "Digital Reference · фиксированный",
         "auto-levels" to "Auto Levels · автоподбор кадра",
     )
+    val modes = allModes.filter { !reversal || it.first in SLIDE_SCAN_RECEIVER_MODES }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if(workflow == "normal" && !reversal) {
             if(!LocalQuietEditor.current||mode=="negative")NegativeWorkspaceControls(s)
@@ -141,35 +147,39 @@ internal fun ScanWorkspace(s: ParamsState) {
             }
         }
         if (mode !in SCAN_RECEIVER_MODES || reversal || workflow in listOf("negative-print", "negative-clear"))
-            Text("Цифровой позитив без фотобумаги", style = MaterialTheme.typography.titleMedium)
+            Text(if(reversal) "Сканирование слайда" else "Цифровой позитив без фотобумаги", style = MaterialTheme.typography.titleMedium)
         if (workflow in listOf("negative-print", "negative-clear")) {
             LabNote("Сейчас выбран другой маршрут настоящего негатива. Для цифрового позитива выберите «Настоящий негатив → скан» в его настройках. Текущие параметры сохраняются.")
             OutlinedButton(onClick = { navigate(PhotoTool.NEGATIVE) }) { Text("Открыть настоящий негатив") }
             return@Column
         }
         if (reversal) {
-            LabNote("Выбран слайд: цифровые приёмники и их операторские поправки предназначены для инверсии негативной плёнки. Слайд просматривается напрямую через соседний «Спектральный скан».")
-            OutlinedButton(onClick = { navigate(PhotoTool.FILMS) }) { Text("Выбрать негативную плёнку") }
-            return@Column
+            LabNote("Слайд: прямое спектральное считывание без инверсии негатива и фотобумаги.")
+            if(storedMode != mode) LabNote("Для слайда работает Digital Reference. Негативный профиль «${allModes.firstOrNull{it.first==storedMode}?.second ?: storedMode}» сохранён.")
         }
-        if (workflow == "negative-scan") {
+        if (workflow == "negative-scan" && !reversal) {
             LabNote("Источник — настоящий негатив. Маска и калибровка находятся на вкладке «Настоящий негатив»; здесь настраивается получаемый цифровой позитив.")
         }
         if (mode !in SCAN_RECEIVER_MODES) {
             LabNote("Сейчас используется ${if (mode == "negative") "негатив на просвет" else if (s.scanFilm) "исходный спектральный сканер" else "фотобумага"}. Включите цифровой приёмник, чтобы настраивать позитив здесь.")
-            Button(onClick = { s.chooseScanReceiver("lab-scan") }, modifier = Modifier.fillMaxWidth().testTag("scan-enable")) {
-                Text("Включить Lab Scan без бумаги")
+            Button(onClick = { s.chooseScanReceiver(if(reversal) "digital" else "lab-scan") }, modifier = Modifier.fillMaxWidth().testTag("scan-enable")) {
+                Text(if(reversal) "Включить сканирование слайда" else "Включить Lab Scan без бумаги")
             }
             LabNote("Сохранятся плёнка, проявка и параметры бумаги. Сменить маршрут обратно можно в Печать → Вывод.")
-            if(LocalQuietEditor.current&&workflow=="normal")NegativeWorkspaceControls(s)
+            if(LocalQuietEditor.current&&workflow=="normal"&&!reversal)NegativeWorkspaceControls(s)
             return@Column
         }
         Dropdown("Режим сканирования", mode, modes.map { it.first }, { key -> modes.first { it.first == key }.second }, { s.chooseScanReceiver(it) })
         ScanSlider(s, "exposure", "Яркость скана · EV")
+        if(reversal) ScanGroup("slide-info", "О режимах слайда", false) {
+            LabNote("Digital Reference сохраняет спектральную цветопередачу плёнки. Auto Levels подбирает общие уровни кадра; Lab Scan добавляет существующую обработку готового позитива Fotufilm. Экспозиция, цвет, тон и детализация применяются до выходного кодирования.")
+            LabNote("Импортированные аппаратные профили NegPy, Nikon v2 и Noritsu NEGA135 рассчитаны на негатив. Они не подменяют E-6-профиль: для слайда используется Digital Reference. Сохранённые модель и параметры снова применятся при выборе негативной плёнки.")
+        }
         if (profileActive) LabNote("Используется цветовой тракт задания. Старый автоподбор адаптера сохранён, но не применяется. EV и CMY здесь работают после выхода из профильного RGB.")
         else if (negpy || mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
             SwitchRow(if (negpy) "Автоэкспозиция NegPy" else if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
                 if(negpy)"Мера по детализированным участкам: отсечение 5%, среднее и середина диапазона; сила 20%, ограничение ±0,12. Один опорный контекст для предпросмотра, лупы и полного экспорта. Баланс виртуального негатива задан нейтральной шкалой выбранной плёнки."
+                else if(reversal) "Единые уровни по яркости кадра (0,5–99,5%), без поканального автобаланса. Опорные уровни одинаковы для предпросмотра, лупы и полос экспорта. Выключите для фиксированной серии."
                 else if(mode=="nikon-scan")"Подбор общей яркости виртуального скана. Баланс каналов согласован с выбранной плёнкой; оценка RGB-усилений для реального Coolscan к виртуальному входу не применяется."
                 else if (noritsu) "Медиана и запас светов. Выключите для серии; автоэкспозиция камеры независима."
                 else if (automatic) "Подбор плотности и контраста для каждого кадра. Выключите для серии."
@@ -259,7 +269,7 @@ internal fun ScanWorkspace(s: ParamsState) {
         OutlinedButton(onClick = { s.resetScanCorrections() }, enabled = s.scanCorrectionsChanged(), modifier = Modifier.fillMaxWidth()) {
             Text("Сбросить поправки скана")
         }
-        if(LocalQuietEditor.current&&workflow=="normal")NegativeWorkspaceControls(s)
+        if(LocalQuietEditor.current&&workflow=="normal"&&!reversal)NegativeWorkspaceControls(s)
         TextButton(onClick = { navigate(PhotoTool.FILE) }, modifier = Modifier.fillMaxWidth()) { Text("Перейти к сохранению") }
     }
 }

@@ -86,6 +86,8 @@ internal fun labParameterBuckets(group:String,values:List<JSONObject>):List<Pair
     LabGroup(s,"transport")
 }
 @Composable internal fun LabOutputSection(s: ParamsState) {
+    if(StockCatalog.isReversalFilm(LocalContext.current,s.filmProfile))
+        LabNote("Слайд: для сканирования доступны Digital Reference, Auto Levels и Lab Scan. Сохранённые аппаратные профили негатива используют совместимый Digital Reference; их таблицы к слайду не применяются.")
     LabChoice(s,"outputModel.mode","Получение изображения",listOf("paper" to "Фотобумага / кинопозитив","digital" to "Digital Reference · нейтральный позитив","auto-levels" to "Auto Levels · автоматический позитив","lab-scan" to "Lab Scan · минилаб","noritsu-ls600" to "Noritsu LS-600 · реконструкция","nikon-scan" to "Nikon Scan · модель v2 (эксперимент)","negpy-frontier" to "Fujifilm Frontier 350/370 · NegPy","negpy-nikon-ls5000" to "Nikon Coolscan LS-5000 · NegPy","negpy-pakon" to "Kodak Pakon · RGBScan / NegPy","negative" to "Негатив на просвет"),"paper")
     val mode=s.labString("outputModel.mode","paper")
     if(mode=="paper" || LocalParameterSearch.current?.path=="output.scanFilm") {

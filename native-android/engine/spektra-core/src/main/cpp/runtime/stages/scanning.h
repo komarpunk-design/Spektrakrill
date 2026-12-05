@@ -33,7 +33,15 @@ class Lut3DCache;
 // defaults below (sRGB output, CCTF on, no glare/blur/unsharp because spatial &
 // stochastic effects are deactivated). Kept as fields so callers can later wire
 // the full RuntimePhotoParams tree without changing the signature.
+struct ViewingIlluminant;
+using LinearScanTransform = void (*)(double*, int, int, spk_color_space, const ViewingIlluminant&, void*);
+
 struct ScanningParams {
+    // Optional positive-film operator stage, before gamut/optics/CCTF/clipping.
+    LinearScanTransform linear_transform = nullptr;
+    void* linear_transform_context = nullptr;
+    bool linear_transform_requires_frame = false;
+
     bool scan_film = true;
     bool output_cctf_encoding = true;
     // io.output_color_space: selects the XYZ->RGB matrix + per-space CCTF in

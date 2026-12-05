@@ -89,6 +89,86 @@ inline RGB operator_tone(RGB value,const Params& p) {
  if(p.black!=0 || p.white!=1)for(double& c:value)c=(c-p.black)/(p.white-p.black);
  return value;
 }
+// Only these generic receivers have a positive-film input contract. OEM/NegPy
+// negative profiles are retained in recipes, but resolve explicitly to Digital
+// Reference for a slide (matching NegPy's E-6 compatibility rule).
+inline std::string positive_mode(const std::string& mode) {
+ return mode=="lab-scan"||mode=="auto-levels"?mode:"digital";
+}
+inline bool positive_automatic(const Params& p) {
+ return p.mode=="auto-levels"||(p.mode=="lab-scan"&&p.automatic);
+}
+struct PositiveFrame {bool active=false;double scale=1,shift=0;};
+inline thread_local PositiveFrame positive_frame;
+struct PositiveFrameScope {
+ PositiveFrame old=positive_frame;
+ ~PositiveFrameScope(){positive_frame=old;}
+};
+
+// Adapter over the ORIGINAL positive spectral scan. No negative inversion,
+// orange-base calibration, negative LUT or extra output gamma is applied.
+struct PositiveScan {
+ Params p;bool monochrome=false;
+ // Rendering tiles run on workers with different TLS. Snapshot the canonical
+ // frame on the owning thread before dispatch instead of re-metering each tile.
+ PositiveFrame frame=positive_frame;
+ double* capture=frame_context_capture;
+ explicit PositiveScan(Params value,bool bw=false):p(std::move(value)),monochrome(bw){}
+ bool needed()const {
+  return positive_automatic(p)||(p.mode=="lab-scan"&&p.look>0)||p.exposure!=0||
+   p.keys!=RGB{0,0,0}||p.contrast!=1||p.black!=0||p.white!=1;
+ }
+ static std::array<double,9> inverse_matrix(const double* m) {
+  const double det=m[0]*(m[4]*m[8]-m[5]*m[7])-m[1]*(m[3]*m[8]-m[5]*m[6])+m[2]*(m[3]*m[7]-m[4]*m[6]);
+  if(!std::isfinite(det)||std::abs(det)<1e-15)throw std::runtime_error("Slide scanner: singular output matrix");
+  return {(m[4]*m[8]-m[5]*m[7])/det,(m[2]*m[7]-m[1]*m[8])/det,(m[1]*m[5]-m[2]*m[4])/det,
+   (m[5]*m[6]-m[3]*m[8])/det,(m[0]*m[8]-m[2]*m[6])/det,(m[2]*m[3]-m[0]*m[5])/det,
+   (m[3]*m[7]-m[4]*m[6])/det,(m[1]*m[6]-m[0]*m[7])/det,(m[0]*m[4]-m[1]*m[3])/det};
+ }
+ static RGB transform(const double* a,const double* b,RGB v) {
+  RGB xyz{},out{};
+  for(int c=0;c<3;c++)for(int k=0;k<3;k++)xyz[c]+=a[c*3+k]*v[k];
+  for(int c=0;c<3;c++)for(int k=0;k<3;k++)out[c]+=b[c*3+k]*xyz[k];
+  return out;
+ }
+ static void apply(double* image,int w,int h,spk_color_space cs,const ViewingIlluminant& viewing,void* context) {
+  auto& self=*static_cast<PositiveScan*>(context);const auto& p=self.p;
+  const size_t count=size_t(w)*h;
+  const bool srgb=cs==SPK_CS_SRGB||cs==SPK_CS_LINEAR_SRGB;
+  const auto from_output=inverse_matrix(viewing.xyz_to_rgb[cs]);
+  const auto from_srgb=inverse_matrix(viewing.xyz_to_rgb[SPK_CS_SRGB]);
+  auto read=[&](size_t i){RGB v{image[i*3],image[i*3+1],image[i*3+2]};return srgb?v:transform(from_output.data(),viewing.xyz_to_rgb[SPK_CS_SRGB],v);};
+  auto luma=[](RGB v){return .2126*v[0]+.7152*v[1]+.0722*v[2];};
+  double scale=1,shift=0;
+  if(positive_automatic(p)) {
+   if(std::isfinite(p.frameScale)&&std::isfinite(p.frameShift)){scale=p.frameScale;shift=p.frameShift;}
+   else if(self.frame.active){scale=self.frame.scale;shift=self.frame.shift;}
+   else {
+    // Standard shared-luminance auto levels, not an OEM scanner calibration.
+    // A flat frame is kept unchanged; no artificial contrast or per-channel WB.
+    std::vector<double> levels;const size_t stride=std::max<size_t>(1,count/16384);
+    for(size_t i=0;i<count;i+=stride){const double y=luma(read(i));if(std::isfinite(y))levels.push_back(y);}
+    std::sort(levels.begin(),levels.end());
+    if(!levels.empty()){
+     const double low=levels[size_t((levels.size()-1)*.005)],high=levels[size_t((levels.size()-1)*.995)];
+     if(high-low>1e-6){scale=std::min(8.,1./(high-low));shift=-low*scale;}
+    }
+   }
+  }
+  if(self.capture){self.capture[0]=scale;self.capture[1]=shift;return;}
+  const RGB gain{std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[0]),std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[1]),std::exp2(p.exposure)*std::pow(10.,-.5*p.keys[2])};
+  parallel_for(0,int(count),[&](int first,int last){for(int i=first;i<last;i++){
+   auto value=read(i);
+   if(scale!=1||shift!=0){const double y=luma(value);const double adjusted=std::max(0.,y*scale+shift);if(y>1e-12)for(double& c:value)c*=adjusted/y;}
+   for(int c=0;c<3;c++)value[c]*=gain[c];
+   if(p.mode=="lab-scan")value=finish(value,p.look,!self.monochrome);
+   value=operator_tone(value,p);
+   if(!srgb)value=transform(from_srgb.data(),viewing.xyz_to_rgb[cs],value);
+   for(int c=0;c<3;c++)image[i*3+c]=value[c];
+  }});
+ }
+};
+
 /** Read CMY densities through Fotufilm's 630/545/465 nm LED receiver, then invert
  * using its softplus scan curve. Calibration/timing is adapted to Spektrafilm. */
 inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){

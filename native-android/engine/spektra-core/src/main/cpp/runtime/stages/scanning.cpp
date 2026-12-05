@@ -233,7 +233,7 @@ bool gpu_scan_frame_ok(const ScanningParams& p) {
 bool gpu_scan_eligible(const ScanningParams& p) {
     const bool glare = p.glare_active && !p.scan_film && p.glare_percent > 0.0f;
     const bool unsharp = p.unsharp_sigma > 0.0 && p.unsharp_amount > 0.0;
-    return gpu_scan_frame_ok(p) && !glare && p.output_cctf_encoding &&
+    return gpu_scan_frame_ok(p) && !p.linear_transform && !glare && p.output_cctf_encoding &&
            p.output_color_space == SPK_CS_SRGB &&
            p.output_gamut_compress == OutputGamutCompress::kLegacyClip &&
            p.lens_blur <= 0.0 && !unsharp;
@@ -426,6 +426,7 @@ void scan(const Profile& film, const ScanningParams& params,
     const bool do_unsharp =
         params.unsharp_sigma > 0.0 && params.unsharp_amount > 0.0;
     const bool needs_lin_plane =
+        params.linear_transform_requires_frame ||
         params.output_gamut_compress == OutputGamutCompress::kAcesRgc ||
         params.output_gamut_compress == OutputGamutCompress::kOklch ||
         params.output_gamut_compress == OutputGamutCompress::kOklrab ||
@@ -817,6 +818,21 @@ void scan(const Profile& film, const ScanningParams& params,
     // the plane path below instead: its ops are all gated off, leaving just the
     // encode pass.)
     if (!needs_lin_plane && !gpu_lin_done) {
+        if(params.linear_transform){
+            // Fixed slide controls are pointwise after their canonical meter.
+            // Keep the CPU path bounded instead of materializing a float64 frame.
+            constexpr int tile=4096;
+            parallel_for_weighted(0,(npix+tile-1)/tile,tile,[&](int first,int last){
+                std::vector<double> values(size_t(tile)*3);
+                for(int block=first;block<last;block++){
+                    const int start=block*tile,n=std::min(tile,npix-start);
+                    for(int i=0;i<n;i++)compute_pixel(start+i,values.data()+i*3);
+                    params.linear_transform(values.data(),n,1,params.output_color_space,viewing,params.linear_transform_context);
+                    for(int i=0;i<n;i++)encode_pixel(start+i,values.data()+i*3);
+                }
+            });
+            return;
+        }
         parallel_for(0, npix, [&](int lo, int hi) {
             for (int p = lo; p < hi; ++p) {
                 double lin[3];
@@ -841,6 +857,10 @@ void scan(const Profile& film, const ScanningParams& params,
         });
     }
     double* const lin_rgb = lin_buf.get();
+    if (params.linear_transform)
+        params.linear_transform(lin_rgb, width, height, params.output_color_space,
+                                viewing, params.linear_transform_context);
+
 
     // Scanner spatial branch (gamut compress + lens blur + unsharp) — a
     // SUB-MEASURE of STG_SCAN. Unsharp is ON by the production defaults, so this

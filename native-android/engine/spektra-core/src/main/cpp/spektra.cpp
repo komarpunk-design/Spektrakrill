@@ -327,6 +327,8 @@ struct spk_engine {
     FilmMemoSlot grain_memo[2];
     // Used only by the three NegPy receivers. Noritsu retains its own path.
     spk::negpy::Cache negpy_cache;
+    std::list<std::pair<uint64_t,std::array<double,2>>> positive_frame_memo;
+
     // Keep the draft and settled preview tiers independently. Legacy receivers
     // retain the original one-slot memos above; no Noritsu path is changed.
     FilmMemoSlot negpy_film_memo[2];
@@ -1436,7 +1438,7 @@ template<class Buffer> static void apply_grain_cached(spk_engine* eng,int route,
     key=fnv1a64(key,&params.pixel_size_um,sizeof(params.pixel_size_um));
     const auto lab=spk::lab_dependencies::key(p->experimental_json,false,false);
     key=fnv1a64(key,lab.data(),lab.size());
-    const bool negpy_receiver=route==spk_engine::kMemoScan&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
+    const bool negpy_receiver=route==spk_engine::kMemoScan&&(film.is_positive()||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode));
     {
         std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
         auto& slot=negpy_receiver?eng->negpy_grain_memo[0]:eng->grain_memo[route];
@@ -2695,7 +2697,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     // item 2): no key hash, no lookup, no store — the warm slot stays intact.
     const bool use_scan_film_cache =
         !scan_tap_bypass && (!grain || cache_before_grain) && !one_shot_render(p);
-    const bool negpy_receiver=spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
+    const bool negpy_receiver=film.is_positive()||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
 
     bool scan_film_cache_hit = false;
     // One key per render: hash materialized content for mutable inputs, or
@@ -2855,7 +2857,18 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
 
     final_rgb->resize(static_cast<size_t>(npix) * 3);
     if(negative.workflow=="negative-clear")std::fill(film.base_density.begin(),film.base_density.end(),0);
-    if(!spk::outputs::scan(film, spk::outputs::read_params(p->experimental_json), density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
+    const auto receiver=spk::outputs::read_params(p->experimental_json);
+    spk::outputs::PositiveScan positive(receiver,film.monochrome);
+    if(film.is_positive()&&receiver.mode!="paper"&&receiver.mode!="negative") {
+        if(spk::outputs::frame_context_capture){sparams.output_color_space=SPK_CS_LINEAR_SRGB;sparams.output_cctf_encoding=false;}
+        if(positive.needed()){
+            sparams.linear_transform=&spk::outputs::PositiveScan::apply;
+            sparams.linear_transform_context=&positive;
+            sparams.linear_transform_requires_frame=spk::outputs::positive_automatic(receiver)&&!spk::outputs::positive_frame.active&&!(std::isfinite(receiver.frameScale)&&std::isfinite(receiver.frameShift));
+        }
+        spk::scan(film,sparams,density_cmy.data(),width,height,final_rgb->data());
+    }
+    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
         spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
     else if(sparams.tone_curve.active) {
         for(int i=0;i<npix;i++)for(int c=0;c<3;c++)(*final_rgb)[i*3+c]=sparams.tone_curve.apply(c,(*final_rgb)[i*3+c]);
@@ -4207,10 +4220,11 @@ BandPlan plan_band_render(const spk_image* in, const spk_params* p) {
         // A pure NegPy receiver has only pointwise stages after its ONE pinned
         // frame meter (prepare_negpy_frame). Other Lab tools retain their
         // existing whole-frame requirements; never assume they are tile-safe.
-        bool pure_negpy=p->scan_film&&spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode);
+        bool pure_negpy=p->scan_film&&(spk::outputs::positive_frame.active||spk::negpy::is_mode(spk::outputs::read_params(p->experimental_json).mode));
         const auto root=spk::parse_lab_json(p->experimental_json);
         for(const auto& item:root->object) {
             if(item.first=="outputModel")continue;
+            if(spk::outputs::positive_frame.active&&(item.first=="noritsuJobId"||item.first=="noritsuJob"))continue;
             if(item.first=="workflow"&&item.second->as_string()=="normal")continue;
             pure_negpy=false;
         }
@@ -5005,6 +5019,7 @@ spk_status spk_engine_forget_profile(spk_engine* eng, const char* id) {
     }
     {
         std::lock_guard<std::mutex> g(eng->film_cache_mutex);
+        eng->positive_frame_memo.clear();
         eng->film_memo[0].entry={};eng->film_memo[1].entry={};
         eng->grain_memo[0].entry={};eng->grain_memo[1].entry={};
         eng->grain_memo[0].valid=eng->grain_memo[1].valid=false;
@@ -5024,6 +5039,7 @@ spk_status spk_engine_release_processing_caches(spk_engine* eng) {
     if (!eng) return SPK_ERR_BAD_ARGS;
     {
         std::lock_guard<std::mutex> lock(eng->film_cache_mutex);
+        eng->positive_frame_memo.clear();
         auto release = [](spk_engine::FilmMemoSlot& slot) {
             slot.entry = {}; slot.valid = false; slot.key = 0;
         };
@@ -5144,6 +5160,18 @@ uint64_t spk_band_diffusion_prepasses(void) {
 static spk_status prepare_negpy_frame(spk_engine* eng,const spk_image* in,const spk_params* p,spk_cancel_check cancel,void* user) {
     try {
         const auto receiver=spk::outputs::read_params(p->experimental_json);
+        if(p->scan_film&&receiver.mode!="paper"&&receiver.mode!="negative"&&
+           load_engine_profile(eng,p->film_profile?p->film_profile:"kodak_portra_400").is_positive()){
+            if(!spk::outputs::positive_frame.active&&!spk::outputs::frame_context_capture){
+                double context[2]={1,0};
+                if(spk::outputs::positive_automatic(receiver)){
+                    const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
+                    if(status!=SPK_OK)return status;
+                }
+                spk::outputs::positive_frame={true,context[0],context[1]};
+            }
+            return SPK_OK;
+        }
         if(p->scan_film&&spk::negpy::is_mode(receiver.mode)&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor)&&!spk::outputs::frame_context_capture){
             spk::ScopedStage context_timer(spk::STG_NEGPY_FRAME);
             double context[2];const auto status=spk_meter_scanner_context_cancellable(eng,in,p,context,cancel,user);
@@ -5178,6 +5206,7 @@ spk_status spk_simulate_cancellable(spk_engine* eng, const spk_image* in,
     if (cancellation_requested(cancel, cancel_user_data)) {
         return timing.finish(SPK_ERR_CANCELLED);
     }
+    spk::outputs::PositiveFrameScope positive_scope;
     spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
     const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
     if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
@@ -5259,6 +5288,7 @@ spk_status spk_simulate_preview_cancellable(spk_engine* eng, const spk_image* in
     if (cancellation_requested(cancel, cancel_user_data)) {
         return timing.finish(SPK_ERR_CANCELLED);
     }
+    spk::outputs::PositiveFrameScope positive_scope;
     spk::negpy::FrameAnchor negpy_scope(spk::negpy::frame_anchor);
     const auto negpy_status=prepare_negpy_frame(eng,in,p,cancel,cancel_user_data);
     if(negpy_status!=SPK_OK)return timing.finish(negpy_status);
@@ -5429,6 +5459,10 @@ static uint64_t negpy_frame_key(spk_engine* eng,const spk_image* in,const spk_pa
     FOLD_NEGPY_FIELD(grain_blur);FOLD_NEGPY_FIELD(grain_blur_dye_clouds_um);
     FOLD_NEGPY_FIELD(grain_micro_structure);FOLD_NEGPY_FIELD(grain_n_sub_layers);
 #undef FOLD_NEGPY_FIELD
+    key=fnv1a64(key,&p->scanner_white_correction,sizeof(p->scanner_white_correction));
+    key=fnv1a64(key,&p->scanner_black_correction,sizeof(p->scanner_black_correction));
+    key=fnv1a64(key,&p->scanner_white_level,sizeof(p->scanner_white_level));
+    key=fnv1a64(key,&p->scanner_black_level,sizeof(p->scanner_black_level));
     if(p->input_color_space)key=fnv1a64(key,p->input_color_space,std::strlen(p->input_color_space));
     // Loading refreshes the user-profile stamp. Bundled profiles are immutable.
     (void)load_engine_profile(eng,p->film_profile?p->film_profile:"");
@@ -5443,7 +5477,14 @@ spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image
     if(!eng||!p||!out||!valid_rgb_shape(in))return SPK_ERR_BAD_ARGS;
     out[0]=1;out[1]=0;
     const auto receiver=spk::outputs::read_params(p->experimental_json);
-    const bool negpy=spk::negpy::is_mode(receiver.mode);
+    const bool positive=p->scan_film&&receiver.mode!="paper"&&receiver.mode!="negative"&&load_engine_profile(eng,p->film_profile?p->film_profile:"kodak_portra_400").is_positive();
+    const bool negpy=!positive&&spk::negpy::is_mode(receiver.mode);
+    const bool cache_positive=positive&&spk::outputs::positive_automatic(receiver)&&!std::isfinite(receiver.frameScale)&&!std::isfinite(receiver.frameShift);
+    const uint64_t positive_key=cache_positive?negpy_frame_key(eng,in,p):0;
+    if(cache_positive){
+        std::lock_guard<std::mutex> guard(eng->film_cache_mutex);
+        for(const auto& item:eng->positive_frame_memo)if(item.first==positive_key){out[0]=item.second[0];out[1]=item.second[1];return SPK_OK;}
+    }
     const bool cache_meter=negpy&&receiver.automatic&&!std::isfinite(receiver.frameShift)&&!std::isfinite(spk::negpy::frame_anchor);
     const uint64_t key=cache_meter?negpy_frame_key(eng,in,p):0;
     if(cache_meter) {
@@ -5451,15 +5492,21 @@ spk_status spk_meter_scanner_context_cancellable(spk_engine* eng,const spk_image
         spk::stage_timing_note_cache(spk::STG_NEGPY_FRAME,hit);
         if(hit)return SPK_OK;
     }
-    const int longest=std::max(in->width,in->height),edge=negpy?1024:std::clamp(p->preview_max_size,64,2048);
+    const int longest=std::max(in->width,in->height),edge=(negpy||positive)?1024:std::clamp(p->preview_max_size,64,2048);
     spk_image sample=*in;std::vector<float> pixels;
     if(longest>edge){const double scale=double(edge)/longest;sample.width=std::max(1,int(std::lround(in->width*scale)));sample.height=std::max(1,int(std::lround(in->height*scale)));downscale_bilinear(in->data,in->width,in->height,sample.width,sample.height,&pixels);sample.data=pixels.data();}
     struct Capture {double* old=spk::outputs::frame_context_capture;Capture(double* p){spk::outputs::frame_context_capture=p;}~Capture(){spk::outputs::frame_context_capture=old;}} capture(out);
     spk_params params=*p;params.disable_buffer_memos=1;params.allow_gpu_scan=0;params.gpu_export=params.gpu_preview=0;
-    if(negpy)params.disable_buffer_memos=p->disable_buffer_memos;
+    if(negpy||positive)params.disable_buffer_memos=p->disable_buffer_memos;
     spk::FloatBuffer result;
     const auto status=run_scan_film(eng,&sample,&params,&result,nullptr,nullptr,nullptr,nullptr,cancel,user);
     if(cache_meter&&status==SPK_OK)spk::negpy::store_frame_anchor(eng->negpy_cache,key,out[1]);
+    if(cache_positive&&status==SPK_OK){
+        std::lock_guard<std::mutex> guard(eng->film_cache_mutex);
+        eng->positive_frame_memo.emplace_front(positive_key,std::array<double,2>{out[0],out[1]});
+        while(eng->positive_frame_memo.size()>4)eng->positive_frame_memo.pop_back();
+    }
+
     return status;
 } catch(const std::bad_alloc&){return SPK_ERR_OOM;}
   catch(const std::exception& error){set_last_error_message(error.what());return SPK_ERR_BAD_ARGS;}

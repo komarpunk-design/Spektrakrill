@@ -42,3 +42,8 @@ add_test(NAME noritsu_cancellation_unchanged COMMAND audit_context_probe noritsu
 if(NEGPY_VULKAN)
     add_test(NAME existing_gpu_cancellation COMMAND gpu_cancellation_probe)
 endif()
+
+add_executable(slide_scan_probe slide_probe.cpp)
+target_include_directories(slide_scan_probe PRIVATE "${CORE}")
+target_link_libraries(slide_scan_probe PRIVATE scanner_oracle)
+add_test(NAME positive_film_receivers COMMAND slide_scan_probe "${ASSETS}")

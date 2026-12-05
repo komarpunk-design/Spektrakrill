@@ -252,3 +252,13 @@ Host benchmarks explicitly label CPU versus Mesa Lavapipe software Vulkan.
 They do not establish phone GPU performance. Final release measurements and
 Android-build/test results are in the accompanying audit report and evidence.
 The physical hardware limitations listed above still apply.
+
+## 9.83 positive-film compatibility
+
+E-6 slides use the existing direct spectral scanner with working generic controls
+(Digital Reference, Auto Levels, Lab Scan). The imported negative-only device LUTs
+are not applied. An incompatible stored device model resolves explicitly to Digital
+Reference without deleting it; choosing a negative stock restores the stored model.
+This follows upstream NegPy's E-6 profile-compatibility policy, not a port of its
+entire E-6 preprocessing pipeline or an OEM positive calibration. See
+[SLIDE_SCAN_983.md](SLIDE_SCAN_983.md) for the numerical path, tests and limits.

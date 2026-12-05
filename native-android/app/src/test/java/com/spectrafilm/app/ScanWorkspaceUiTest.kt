@@ -93,11 +93,11 @@ class ScanWorkspaceUiTest {
         compose.onNodeWithText("Яркость скана · EV").assertExists()
         compose.onNodeWithText("Тон и уровни").assertExists()
     }
-    @Test fun slidesExplainBypassWithoutClearingSavedScanEdits() {
+    @Test fun slidesExposeControlsWithoutClearingSavedScanEdits() {
         s.filmProfile="fujifilm_velvia_100";s.chooseScanReceiver("lab-scan");s.setLab("outputModel.contrast",1.4)
         show()
-        compose.onNodeWithText("Выбрать негативную плёнку").assertIsDisplayed()
-        compose.onNodeWithText("Яркость скана · EV").assertDoesNotExist()
+        compose.onNodeWithText("Выбрать негативную плёнку").assertDoesNotExist()
+        compose.onNodeWithText("Яркость скана · EV").assertExists()
         compose.runOnIdle { assertEquals(1.4f,s.labNumber("outputModel.contrast"),1e-6f) }
     }
     @Test fun aRealNegativePrintGoesToItsOwnCalibrationRoute() {
@@ -184,6 +184,41 @@ class ScanWorkspaceUiTest {
         compose.onNodeWithText("Детализация").performScrollTo().performClick()
         compose.onNodeWithText("Film Sharp включён",substring=true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Нерезкая маска").assertDoesNotExist()
+    }
+
+    @Test fun slideKeepsItsFilmAndExposesWorkingScanControls() {
+        s.filmProfile="kodak_ektachrome_100"
+        s.chooseScanReceiver("digital")
+        show()
+        compose.onNodeWithText("Сканирование слайда").assertExists()
+        compose.onNodeWithTag("scan-control-exposure").assertExists()
+        compose.onNodeWithText("Тон и уровни").assertExists()
+        compose.onNodeWithText("Выбрать негативную плёнку").assertDoesNotExist()
+        compose.runOnIdle { assertEquals("kodak_ektachrome_100",s.filmProfile) }
+    }
+
+    @Test fun slideMakesNegativeProfileFallbackExplicitWithoutDestroyingIt() {
+        s.filmProfile="fujifilm_velvia_100"
+        s.chooseScanReceiver("negpy-nikon-ls5000")
+        s.setLab("outputModel.exposure",.6)
+        show()
+        compose.onNodeWithText("Негативный профиль",substring=true).assertExists()
+        compose.onNodeWithTag("scan-control-exposure").assertExists()
+        compose.runOnIdle {
+            assertEquals("negpy-nikon-ls5000",s.labString("outputModel.mode"))
+            assertEquals(.6f,s.labNumber("outputModel.exposure"),1e-6f)
+        }
+    }
+
+    @Test fun slideCanEnableDirectScanningWithoutPickingNegativeFilm() {
+        s.filmProfile="fujifilm_provia_100f"
+        show()
+        compose.onNodeWithText("Включить сканирование слайда").performClick()
+        compose.runOnIdle {
+            assertEquals("digital",s.labString("outputModel.mode"))
+            assertTrue(s.toParams().io.scanFilm)
+            assertEquals("fujifilm_provia_100f",s.filmProfile)
+        }
     }
 
 }
