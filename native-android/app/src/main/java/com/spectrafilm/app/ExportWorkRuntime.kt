@@ -200,7 +200,10 @@ internal object ExportWorkRuntime {
         mutableProgress.value = 0f
         mutableState.value = ExportRuntimeState.Running(runId, format, sourceIdentity)
         ExportForegroundService.start(appContext, runId, startedAtMillis)
-        val job = scope.launch {
+        // A foreground service protects process priority, not CPU suspend. Acquire
+        // synchronously and let the job own release even if cancelled before dispatch.
+        val cpuLease = ExportWakeLockLease.acquire(appContext)
+        val job = launchAwakeExport(scope, cpuLease) {
             // GPU buffers grown by earlier previews or a previous export would otherwise
             // still hold budget the full-res render needs (#258: ~470 MB of 512 MB). No-op
             // without a GPU context or while a preview frame holds the context.

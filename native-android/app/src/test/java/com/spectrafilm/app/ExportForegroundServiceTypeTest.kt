@@ -90,9 +90,11 @@ class ExportForegroundServiceTypeTest {
             .single { it.getAttributeNS(android, "name") == ".ExportForegroundService" }
         val types = service.getAttributeNS(android, "foregroundServiceType").split('|').toSet()
         assertEquals(setOf("dataSync", "mediaProcessing"), types)
+        assertEquals("false", service.getAttributeNS(android, "stopWithTask"))
 
         val permissions = elements(manifest, "uses-permission").map { it.getAttributeNS(android, "name") }.toSet()
         for (p in listOf(
+            "android.permission.WAKE_LOCK",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
             "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",

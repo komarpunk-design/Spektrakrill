@@ -101,8 +101,8 @@ internal fun exportForegroundStopDecision(
  * ## Ownership split
  *
  * It runs no rendering code of its own. [ExportWorkRuntime]'s process-owned coroutine
- * owns the export across Activity recreation; this service only holds the process's
- * lifecycle/scheduling class while that work runs. The service therefore remains off
+ * owns the export across Activity recreation and its partial CPU wake lock (ExportWakeLock).
+ * This service only holds the process's lifecycle/scheduling class while that work runs. The service therefore remains off
  * the render path and carries no image-parity risk.
  *
  * Every failure path is swallowed: an export that would have succeeded slowly must

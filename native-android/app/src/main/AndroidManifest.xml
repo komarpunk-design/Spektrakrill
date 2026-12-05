@@ -16,6 +16,8 @@
          slower (measured 13894 ms -> 55631 ms on a 12.5 MP export), and becomes a
          kill candidate for Samsung's device-health manager. ExportForegroundService
          holds the process in the foreground scheduling group while it renders. -->
+    <!-- Export's process-owned partial wake lock keeps the CPU awake with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- API 35+: export runs as mediaProcessing (ExportForegroundService.foregroundServiceTypeFor). -->
@@ -130,6 +132,7 @@
         <service
             android:name=".ExportForegroundService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
 
         <!-- Working copies of photos shared to the app with only a temporary grant (#508,
