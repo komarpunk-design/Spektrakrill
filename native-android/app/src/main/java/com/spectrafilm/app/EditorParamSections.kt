@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -482,7 +483,7 @@ internal fun SimulationSection(
                     componentLabels = "σ" to "amt", default = PARAM_DEFAULTS.scanUnsharpMask, parameterPath = "scanner.unsharpMask")
             }
             SimPart.OUTPUT -> {
-                val res = LocalContext.current.resources
+                val res = LocalResources.current
                 Dropdown(stringResource(R.string.editor_sim_output_color_space), s.outputColorSpace, ColorSpace.entries.toList(),
                     { it.name }, { s.outputColorSpace = it }, parameterPath = "output.outputColorSpace")
                 // Opt-in gamut compression (default Off => byte-identical to the

@@ -321,9 +321,9 @@
     <string name="editor_sim_date_stamp_color_orange">Naranja</string>
     <string name="editor_sim_date_stamp_color_red">Rojo</string>
     <string name="editor_sim_date_stamp_color_amber">Ámbar</string>
-    <string name="editor_sim_date_stamp_size">Altura de los dígitos (% del lado corto)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Altura de los dígitos (% del lado corto)</string>
     <string name="editor_sim_date_stamp_size_tooltip">Altura de los dígitos, como porcentaje del lado corto de la imagen.</string>
-    <string name="editor_sim_date_stamp_margin">Margen (% del lado corto)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Margen (% del lado corto)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">Distancia de la impresión a la esquina, como porcentaje del lado corto de la imagen.</string>
     <string name="editor_sim_date_stamp_brightness">Brillo del LED (pasos)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">Con qué fuerza expone el LED la película, en pasos por encima del gris medio. Los dígitos más brillantes florecen más en la imagen. Independiente del regulador de exposición.</string>
@@ -432,7 +432,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">Pasos que una gran zona oscura se sube hacia el centro, para abrir el detalle de las sombras</string>
     <string name="editor_contrast_mask_core">Medios tonos intactos</string>
     <string name="editor_contrast_mask_core_tooltip">Cuántos pasos a cada lado del gris medio deja la máscara completamente intactos</string>
-    <string name="editor_contrast_mask_size">Suavidad (% del encuadre)</string>
+    <string name="editor_contrast_mask_size" formatted="false">Suavidad (% del encuadre)</string>
     <string name="editor_contrast_mask_size_tooltip">Desenfoque de la máscara como porcentaje del lado largo. Más pequeño sigue las formas más de cerca; más grande es más suave</string>
     <string name="editor_hal_title">Halación</string>
     <string name="editor_hal_amount">Cantidad de halación</string>

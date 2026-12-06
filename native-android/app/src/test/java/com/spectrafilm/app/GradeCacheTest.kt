@@ -107,6 +107,28 @@ class GradeCacheTest {
     private fun key(film: String = "kodak_portra_400", edge: Int = 640, rotation: Int = 0) =
         GradeCache.Key(engineParams = params(film), decode = decodeKey(edge, rotation))
 
+    @Test fun storeHonoursTheLogicalBufferWindow() {
+        val source = ByteBuffer.allocateDirect(W * H * 12 + 48).order(ByteOrder.nativeOrder())
+        source.asFloatBuffer().put(0, -999f)
+        source.position(24)
+        val pixels = source.slice().order(ByteOrder.nativeOrder()).asFloatBuffer()
+        for (i in 0 until W * H * 3) pixels.put(i, .25f + i * .01f)
+        source.limit(24 + W * H * 12)
+        cache().use { cache ->
+            assertTrue(store(cache, data = source))
+            cache.lookup(key())!!.use { hit -> hit.withScratch { scratch ->
+                for (i in 0 until W * H * 3) assertEquals(.25f + i * .01f, scratch.asFloatBuffer().get(i), 0f)
+            } }
+        }
+        assertEquals(24, source.position())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun storeRejectsATruncatedLimitEvenWhenCapacityIsLargeEnough() {
+        val source = buf(1f).apply { limit(capacity() - 4) }
+        cache().use { store(it, data = source) }
+    }
+
     @Test
     fun storeLookup_roundTripsDimsAndContent() {
         val cache = cache()

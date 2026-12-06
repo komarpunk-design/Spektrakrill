@@ -317,9 +317,9 @@
     <string name="editor_sim_date_stamp_color_orange">オレンジ</string>
     <string name="editor_sim_date_stamp_color_red">赤</string>
     <string name="editor_sim_date_stamp_color_amber">アンバー</string>
-    <string name="editor_sim_date_stamp_size">数字の高さ（短辺の%）</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">数字の高さ（短辺の%）</string>
     <string name="editor_sim_date_stamp_size_tooltip">数字の高さを写真の短辺に対する割合で指定します。</string>
-    <string name="editor_sim_date_stamp_margin">余白（短辺の%）</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">余白（短辺の%）</string>
     <string name="editor_sim_date_stamp_margin_tooltip">写し込みの角からの距離を写真の短辺に対する割合で指定します。</string>
     <string name="editor_sim_date_stamp_brightness">LEDの明るさ（段）</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">LEDがフィルムを露光する強さ（中間グレーより何段上か）。明るい数字ほど写真ににじみます。露光量スライダーとは独立です。</string>
@@ -428,7 +428,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">大きな暗い領域を中間に向けて持ち上げる量（段）。シャドウのディテールを開きます</string>
     <string name="editor_contrast_mask_core">中間調の保護範囲</string>
     <string name="editor_contrast_mask_core_tooltip">ミドルグレーの上下何段をマスクがまったく変えずに残すか</string>
-    <string name="editor_contrast_mask_size">柔らかさ（フレームの%）</string>
+    <string name="editor_contrast_mask_size" formatted="false">柔らかさ（フレームの%）</string>
     <string name="editor_contrast_mask_size_tooltip">長辺に対する割合で表したマスクのぼかし。小さいほど形に密着し、大きいほど穏やかになります</string>
     <string name="editor_hal_title">ハレーション</string>
     <string name="editor_hal_amount">ハレーション量</string>

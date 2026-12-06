@@ -317,9 +317,9 @@
     <string name="editor_sim_date_stamp_color_orange">주황</string>
     <string name="editor_sim_date_stamp_color_red">빨강</string>
     <string name="editor_sim_date_stamp_color_amber">호박색</string>
-    <string name="editor_sim_date_stamp_size">숫자 높이(짧은 변의 %)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">숫자 높이(짧은 변의 %)</string>
     <string name="editor_sim_date_stamp_size_tooltip">숫자의 높이를 사진 짧은 변에 대한 비율로 지정합니다.</string>
-    <string name="editor_sim_date_stamp_margin">여백(짧은 변의 %)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">여백(짧은 변의 %)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">각인과 모서리 사이의 거리를 사진 짧은 변에 대한 비율로 지정합니다.</string>
     <string name="editor_sim_date_stamp_brightness">LED 밝기(스톱)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">LED가 필름을 노광하는 세기(중간 회색보다 몇 스톱 위). 밝은 숫자일수록 사진에 더 번집니다. 노출 슬라이더와는 별개입니다.</string>
@@ -428,7 +428,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">넓은 어두운 영역을 중간 쪽으로 올리는 양(스톱). 섀도 디테일을 열어 줍니다</string>
     <string name="editor_contrast_mask_core">보호할 중간 톤</string>
     <string name="editor_contrast_mask_core_tooltip">중간 회색 위아래로 몇 스톱을 마스크가 전혀 건드리지 않을지</string>
-    <string name="editor_contrast_mask_size">부드러움 (프레임의 %)</string>
+    <string name="editor_contrast_mask_size" formatted="false">부드러움 (프레임의 %)</string>
     <string name="editor_contrast_mask_size_tooltip">긴 변에 대한 비율로 나타낸 마스크 흐림. 작을수록 형태를 촘촘히 따르고, 클수록 부드럽습니다</string>
     <string name="editor_hal_title">헐레이션</string>
     <string name="editor_hal_amount">헐레이션 양</string>

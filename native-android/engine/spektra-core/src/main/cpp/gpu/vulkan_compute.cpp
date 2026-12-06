@@ -2979,9 +2979,8 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
     // MODE_MAX produces its answer in the table buffer, not in the plane, so it
     // is the one mode with no destination at all.
     const bool writes_plane = r.mode != kFilmModeMax;
-    // The blend modes read their destination as well as write it, so the
-    // resident pair cannot ping-pong: `a` and `out` are the same half.
-    const bool in_place = r.mode == kFilmModeUnsharp;
+    // Every writing shader reads src and writes dst; even MODE_UNSHARP
+    // does not read dst. All of them therefore advance the resident pair.
     if (!resident) {
         if ((r.src_f64 == nullptr) == (r.src_f32 == nullptr)) return give_up("bad-source");
         if (writes_plane && (r.dst_f64 == nullptr) == (r.dst_f32 == nullptr))
@@ -3041,8 +3040,10 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
         if (!c.ensureBuf(s.cmfB, tblBBytes)) break;
         // The descriptor set is rewritten whenever the buffers it names change,
         // and switching between the resident planes and the mapped pair changes
-        // them, so residency is part of the condition.
-        if (!hadIn || !hadOut || !hadA || !hadB || resident != s.boundResident) {
+        // them, as do front/back swaps and resident frame resizes. Rebind every
+        // resident pass: capacity remaining sufficient does not mean the same
+        // VkBuffers still represent this stage's input and output.
+        if (resident || !hadIn || !hadOut || !hadA || !hadB || resident != s.boundResident) {
             VkBuffer inBuf = resident ? c.frame.plane[c.frame.front].buf : s.in.buf;
             VkBuffer outBuf = resident ? c.frame.plane[c.frame.front ^ 1u].buf : s.out.buf;
             VkDeviceSize inCap = resident ? c.frame.plane[c.frame.front].cap : s.in.cap;
@@ -3161,7 +3162,7 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
             // The result is the new front. Nothing crosses the bus. MODE_MAX
             // wrote no plane, so it must leave the front alone or the next pass
             // would read the stale half.
-            if (writes_plane && !in_place) c.frame.front ^= 1u;
+            if (writes_plane) c.frame.front ^= 1u;
         } else if (writes_plane) {
             const float* src = static_cast<const float*>(s.out.mapped);
             if (r.dst_f64) {

@@ -41,9 +41,9 @@
     <string name="editor_sim_date_stamp_color_orange">橙色</string>
     <string name="editor_sim_date_stamp_color_red">红色</string>
     <string name="editor_sim_date_stamp_color_amber">琥珀色</string>
-    <string name="editor_sim_date_stamp_size">数字高度（短边的 %）</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">数字高度（短边的 %）</string>
     <string name="editor_sim_date_stamp_size_tooltip">数字的高度，以画面短边的百分比表示。</string>
-    <string name="editor_sim_date_stamp_margin">边距（短边的 %）</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">边距（短边的 %）</string>
     <string name="editor_sim_date_stamp_margin_tooltip">印字到角落的距离，以画面短边的百分比表示。</string>
     <string name="editor_sim_date_stamp_brightness">LED 亮度（档）</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">LED 对胶片的曝光强度，以高于中灰的档数表示。数字越亮，向画面中晕开得越多。与曝光滑块无关。</string>

@@ -126,6 +126,65 @@ class RenderPayloadCacheTest {
         assertEquals(0L, cache().sizeBytes())
     }
 
+    @Test fun `same length corrupted payload is rejected before pixels are returned`() {
+        val store = cache()
+        result(4, 3) { .5f }.use { assertTrue(store.put("k", it)) }
+        val payload = File(root, "payload.bin")
+        val bytes = payload.readBytes().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        payload.writeBytes(bytes)
+        assertNull(store.get("k")?.also { it.close() })
+        assertEquals(allocations, releases)
+    }
+
+    @Test fun `payload stores pixels from the logical source window`() {
+        val source = ByteBuffer.allocateDirect(48 + 4*3*12).order(ByteOrder.nativeOrder())
+        source.asFloatBuffer().put(0, -999f)
+        source.position(24)
+        val pixels = source.slice().order(ByteOrder.nativeOrder()).asFloatBuffer()
+        for (i in 0 until 4*3*3) pixels.put(i, .25f+i*.01f)
+        source.limit(24+4*3*12)
+        val store=cache()
+        SimResult.fromExternalBuffer(source,4,3,ColorSpace.SRGB) {}.use { assertTrue(store.put("k",it)) }
+        requireNotNull(store.get("k")).use { it.acquireDataLease().use { lease ->
+            val restored=lease.data.asFloatBuffer()
+            for(i in 0 until 4*3*3)assertEquals(.25f+i*.01f,restored.get(i),0f)
+        } }
+    }
+
+    @Test fun `same length corrupted scene tap is discarded without losing valid RGB`() {
+        val store=cache()
+        result(2,2) { .5f }.use { assertTrue(store.put("k",it,SceneLuma(2,2,FloatArray(4) { 2f }))) }
+        val scene=File(root,"scene.bin")
+        scene.writeBytes(scene.readBytes().apply { this[0]=(this[0].toInt() xor 1).toByte() })
+        assertNull(store.getScene("k"))
+        assertNotNull(store.get("k")?.also { it.close() })
+    }
+
+    @Test fun `digest binds recipe geometry and colour tag as well as payload bytes`() {
+        for (mutation in listOf<(org.json.JSONObject) -> Unit>(
+            { it.put("width", 6).put("height", 2) },
+            { it.put("color_space", "ADOBE_RGB") },
+            { it.put("key", "other") },
+        )) {
+            val store=cache()
+            result(4,3) { .5f }.use { assertTrue(store.put("k",it)) }
+            val file=File(root,"payload.json")
+            val metadata=org.json.JSONObject(file.readText())
+            mutation(metadata);file.writeText(metadata.toString())
+            assertNull(store.get(metadata.getString("key"))?.also { it.close() })
+        }
+    }
+
+    @Test fun `truncated logical source does not become a valid cached payload`() {
+        val source=ByteBuffer.allocateDirect(4*3*12).apply { limit(capacity()-4) }
+        val store=cache()
+        SimResult.fromExternalBuffer(source,4,3,ColorSpace.SRGB) {}.use {
+            assertTrue(!store.put("k",it))
+        }
+        assertNull(store.get("k"))
+        assertTrue(!store.holds("k"))
+    }
+
     @Test
     fun `the key ignores container choices and tracks the engine inputs`() {
         val source = ExportCacheKey.Source("abc", 10L, 4096, "kind=IMAGE")

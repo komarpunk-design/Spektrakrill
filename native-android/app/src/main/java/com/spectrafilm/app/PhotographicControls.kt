@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 
@@ -22,12 +23,12 @@ internal val LocalPhotoExport=staticCompositionLocalOf{PhotoExportAction(false,{
 }
 
 @Composable internal fun PhotoFileControls(options:ExportOptions,onChange:(ExportOptions)->Unit) {
-    val ctx=LocalContext.current;val action=LocalPhotoExport.current
-    Dropdown("Формат файла",options.format,ExportFormat.entries,{ctx.getString(it.labelRes)},{onChange(options.copy(format=it))})
+    val resources=LocalResources.current;val action=LocalPhotoExport.current
+    Dropdown("Формат файла",options.format,ExportFormat.entries,{resources.getString(it.labelRes)},{onChange(options.copy(format=it))})
     if(options.format==ExportFormat.JPEG||options.format==ExportFormat.ULTRA_HDR)
         IntSlider("Качество JPEG",options.jpegQuality,1..100,{onChange(options.copy(jpegQuality=it))},default=95)
     if(!options.format.isHighBitDepth()) {
-        Dropdown("Размер файла",options.size,ExportSize.entries,{ctx.getString(it.labelRes)},{onChange(options.copy(size=it,customLongEdge=if(it==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)4096 else options.customLongEdge))})
+        Dropdown("Размер файла",options.size,ExportSize.entries,{resources.getString(it.labelRes)},{onChange(options.copy(size=it,customLongEdge=if(it==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)4096 else options.customLongEdge))})
         if(options.size==ExportSize.CUSTOM && options.customLongEdge in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)IntSlider("Длинная сторона, пикс.",options.customLongEdge.coerceIn(ExportOptions.MIN_CUSTOM_EDGE,ExportOptions.MAX_CUSTOM_EDGE),ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE,{onChange(options.copy(customLongEdge=it))},default=4096)
         if(options.size==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE) {
             LabNote("Длина стороны не задана: сохранится полный размер.")

@@ -242,13 +242,7 @@ internal class GradeCache(
         } catch (failure: ArithmeticException) {
             throw IllegalArgumentException("grade cache dimensions overflow: ${width}x$height", failure)
         }
-        val src = data.duplicate().order(ByteOrder.nativeOrder())
-        require(src.isDirect) { "grade cache requires a direct source buffer" }
-        src.clear()
-        require(src.remaining() >= requiredBytes) {
-            "grade cache source is truncated: ${src.remaining()} < $requiredBytes bytes"
-        }
-        src.limit(requiredBytes)
+        val src = checkedRgbFloatByteWindow(data, width, height, "grade cache")
         require(ticket.key == key) { "grade cache store ticket/key mismatch" }
         val authorizedBeforeAllocation = synchronized(this) {
             !closed && publicationGeneration == ticket.generation

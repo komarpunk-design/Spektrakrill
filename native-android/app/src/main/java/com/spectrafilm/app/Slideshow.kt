@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -162,10 +163,8 @@ internal fun LibrarySlideshow(frames: List<LibraryEntry>, start: Int = 0, onClos
             controls = false
         }
     }
-    val edge = remember(ctx) {
-        val metrics = ctx.resources.displayMetrics
-        maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1024, 2560)
-    }
+    val metrics = LocalResources.current.displayMetrics
+    val edge = maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1024, 2560)
     Box(
         Modifier
             .fillMaxSize()

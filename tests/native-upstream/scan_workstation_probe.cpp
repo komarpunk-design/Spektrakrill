@@ -49,6 +49,12 @@ int main(int argc,char**argv) try {
  check(real!=render(realEdit),"real negative scan operator reaches the receiver");
  check(render(realEdit)==render(realEdit,true),"real negative operator preview/export match");
  renders+=4;
- p.film_profile="fujifilm_velvia_100";check(render(R"({"outputModel":{"mode":"lab-scan"}})")==render(R"({"outputModel":{"mode":"lab-scan","contrast":2,"blackPoint":0.1,"whitePoint":0.5}})"),"slide bypass preserved");
+ // Since 9.83 slides retain positive spectral transmission AND expose generic
+ // scanner controls. Negative-only OEM profiles are bypassed, not these controls.
+ p.film_profile="fujifilm_velvia_100";
+ const auto slide=render(R"({"outputModel":{"mode":"lab-scan"}})");
+ const auto slideEdit=R"({"outputModel":{"mode":"lab-scan","contrast":2,"blackPoint":0.1,"whitePoint":0.5}})";
+ check(slide!=render(slideEdit),"slide scanner controls reach the positive receiver");
+ check(render(slideEdit)==render(slideEdit,true),"slide controls agree in preview and export");
  std::cout<<"PASS "<<renders+2<<" actual scan operator renders\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

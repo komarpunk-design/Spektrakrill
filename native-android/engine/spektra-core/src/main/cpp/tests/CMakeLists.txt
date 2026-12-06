@@ -67,6 +67,8 @@ target_include_directories(spektra_npy_lut_regression PRIVATE ..)
 set(SPK_JSON_PROFILE_SOURCES
     ../profiles/profile.cpp
     ../runtime/print_digest.cpp
+    ../runtime/stages/autoexposure.cpp
+    ../runtime/stages/crop_resize.cpp
     ../model/color_output.cpp
     ../model/density_curves.cpp
     ../model/gamut_compression.cpp

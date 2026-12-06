@@ -321,9 +321,9 @@
     <string name="editor_sim_date_stamp_color_orange">Laranja</string>
     <string name="editor_sim_date_stamp_color_red">Vermelho</string>
     <string name="editor_sim_date_stamp_color_amber">Âmbar</string>
-    <string name="editor_sim_date_stamp_size">Altura dos dígitos (% do lado menor)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Altura dos dígitos (% do lado menor)</string>
     <string name="editor_sim_date_stamp_size_tooltip">Altura dos dígitos, como porcentagem do lado menor da imagem.</string>
-    <string name="editor_sim_date_stamp_margin">Recuo (% do lado menor)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Recuo (% do lado menor)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">Distância da impressão até o canto, como porcentagem do lado menor da imagem.</string>
     <string name="editor_sim_date_stamp_brightness">Brilho do LED (pontos)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">Com que força o LED expõe o filme, em pontos acima do cinza médio. Dígitos mais claros florescem mais na imagem. Independente do controle de exposição.</string>
@@ -432,7 +432,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">Pontos que uma grande área escura é levantada para o meio, para abrir o detalhe das sombras</string>
     <string name="editor_contrast_mask_core">Meios-tons intocados</string>
     <string name="editor_contrast_mask_core_tooltip">Quantos pontos de cada lado do cinza médio a máscara deixa completamente intocados</string>
-    <string name="editor_contrast_mask_size">Suavidade (% do quadro)</string>
+    <string name="editor_contrast_mask_size" formatted="false">Suavidade (% do quadro)</string>
     <string name="editor_contrast_mask_size_tooltip">Desfoque da máscara como porcentagem do lado maior. Menor segue as formas mais de perto; maior é mais suave</string>
     <string name="editor_hal_title">Halação</string>
     <string name="editor_hal_amount">Quantidade de halação</string>

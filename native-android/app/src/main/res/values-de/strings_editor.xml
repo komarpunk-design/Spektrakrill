@@ -319,9 +319,9 @@
     <string name="editor_sim_date_stamp_color_orange">Orange</string>
     <string name="editor_sim_date_stamp_color_red">Rot</string>
     <string name="editor_sim_date_stamp_color_amber">Bernstein</string>
-    <string name="editor_sim_date_stamp_size">Ziffernhöhe (% der kurzen Kante)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Ziffernhöhe (% der kurzen Kante)</string>
     <string name="editor_sim_date_stamp_size_tooltip">Wie hoch die Ziffern sind, in Prozent der kurzen Bildkante.</string>
-    <string name="editor_sim_date_stamp_margin">Abstand (% der kurzen Kante)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Abstand (% der kurzen Kante)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">Abstand des Aufdrucks von der Ecke, in Prozent der kurzen Bildkante.</string>
     <string name="editor_sim_date_stamp_brightness">LED-Helligkeit (Blenden)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">Wie stark die LED den Film belichtet, in Blenden über Mittelgrau. Hellere Ziffern blühen stärker ins Bild. Unabhängig vom Belichtungsregler.</string>
@@ -430,7 +430,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">Blenden, um die eine große dunkle Fläche zur Mitte hin angehoben wird, um Zeichnung in den Tiefen zu öffnen</string>
     <string name="editor_contrast_mask_core">Unberührte Mitteltöne</string>
     <string name="editor_contrast_mask_core_tooltip">Wie viele Blenden zu beiden Seiten von Mittelgrau die Maske völlig unberührt lässt</string>
-    <string name="editor_contrast_mask_size">Weichheit (% des Bildes)</string>
+    <string name="editor_contrast_mask_size" formatted="false">Weichheit (% des Bildes)</string>
     <string name="editor_contrast_mask_size_tooltip">Weichzeichnung der Maske in Prozent der langen Kante. Kleiner folgt Formen enger; größer ist sanfter</string>
     <string name="editor_hal_title">Lichthof</string>
     <string name="editor_hal_amount">Lichthof-Stärke</string>

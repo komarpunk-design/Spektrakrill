@@ -392,7 +392,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">大面积暗部向中间调提亮的档数，用于打开阴影细节</string>
     <string name="editor_contrast_mask_core">不受影响的中间调</string>
     <string name="editor_contrast_mask_core_tooltip">中灰两侧完全不处理的档数范围</string>
-    <string name="editor_contrast_mask_size">柔和度（画幅 %）</string>
+    <string name="editor_contrast_mask_size" formatted="false">柔和度（画幅 %）</string>
     <string name="editor_contrast_mask_size_tooltip">蒙版模糊量，占长边的百分比。越小越贴合形状；越大越柔和</string>
     <string name="editor_hal_title">光晕</string>
     <string name="editor_hal_amount">光晕量</string>

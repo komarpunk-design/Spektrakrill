@@ -321,9 +321,9 @@
     <string name="editor_sim_date_stamp_color_orange">Orange</string>
     <string name="editor_sim_date_stamp_color_red">Rouge</string>
     <string name="editor_sim_date_stamp_color_amber">Ambre</string>
-    <string name="editor_sim_date_stamp_size">Hauteur des chiffres (% du petit côté)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Hauteur des chiffres (% du petit côté)</string>
     <string name="editor_sim_date_stamp_size_tooltip">Hauteur des chiffres, en pourcentage du petit côté de l’image.</string>
-    <string name="editor_sim_date_stamp_margin">Retrait (% du petit côté)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Retrait (% du petit côté)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">Distance entre l’impression et le coin, en pourcentage du petit côté de l’image.</string>
     <string name="editor_sim_date_stamp_brightness">Luminosité de la LED (IL)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">Force avec laquelle la LED expose le film, en IL au-dessus du gris moyen. Des chiffres plus lumineux débordent davantage dans l’image. Indépendant du curseur d’exposition.</string>
@@ -432,7 +432,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">Nombre d’IL dont une grande zone sombre est relevée vers le milieu, pour ouvrir le détail des ombres</string>
     <string name="editor_contrast_mask_core">Tons moyens intacts</string>
     <string name="editor_contrast_mask_core_tooltip">Combien d’IL de part et d’autre du gris moyen le masque laisse totalement intacts</string>
-    <string name="editor_contrast_mask_size">Douceur (% du cadre)</string>
+    <string name="editor_contrast_mask_size" formatted="false">Douceur (% du cadre)</string>
     <string name="editor_contrast_mask_size_tooltip">Flou du masque en pourcentage du grand côté. Plus petit suit les formes de plus près ; plus grand est plus doux</string>
     <string name="editor_hal_title">Halation</string>
     <string name="editor_hal_amount">Intensité de l’halation</string>

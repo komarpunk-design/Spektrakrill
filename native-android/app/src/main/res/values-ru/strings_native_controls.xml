@@ -3,7 +3,7 @@
     <string name="editor_contrast_mask_core">Неизменяемые средние тона</string>
     <string name="editor_contrast_mask_highlights">Света</string>
     <string name="editor_contrast_mask_shadows">Тени</string>
-    <string name="editor_contrast_mask_size">Мягкость · % кадра</string>
+    <string name="editor_contrast_mask_size" formatted="false">Мягкость · % кадра</string>
     <string name="editor_coup_amount">Сила эффекта</string>
     <string name="editor_coup_bleed_radius">Радиус цветового влияния · мкм</string>
     <string name="editor_coup_bleed_tail">Дальний хвост цветового влияния · мкм</string>
@@ -83,8 +83,8 @@
     <string name="editor_sim_date_stamp_brightness">Яркость светодиодов · ступени</string>
     <string name="editor_sim_date_stamp_color">Цвет светодиодов</string>
     <string name="editor_sim_date_stamp_corner">Угол кадра</string>
-    <string name="editor_sim_date_stamp_margin">Отступ · % короткой стороны</string>
-    <string name="editor_sim_date_stamp_size">Высота цифр · % короткой стороны</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Отступ · % короткой стороны</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Высота цифр · % короткой стороны</string>
     <string name="editor_sim_date_stamp_text">Надпись</string>
     <string name="editor_sim_enlarger_lens_blur">Размытие объектива увеличителя</string>
     <string name="editor_sim_film_format">Формат плёнки · мм</string>

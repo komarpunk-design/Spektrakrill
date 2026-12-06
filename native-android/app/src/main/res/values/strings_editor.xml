@@ -385,9 +385,9 @@
     <string name="editor_sim_date_stamp_color_orange">Orange</string>
     <string name="editor_sim_date_stamp_color_red">Red</string>
     <string name="editor_sim_date_stamp_color_amber">Amber</string>
-    <string name="editor_sim_date_stamp_size">Digit height (% of short edge)</string>
+    <string name="editor_sim_date_stamp_size" formatted="false">Digit height (% of short edge)</string>
     <string name="editor_sim_date_stamp_size_tooltip">How tall the digits are, as a percentage of the picture\'s short edge.</string>
-    <string name="editor_sim_date_stamp_margin">Inset (% of short edge)</string>
+    <string name="editor_sim_date_stamp_margin" formatted="false">Inset (% of short edge)</string>
     <string name="editor_sim_date_stamp_margin_tooltip">Distance of the imprint from the corner, as a percentage of the picture\'s short edge.</string>
     <string name="editor_sim_date_stamp_brightness">LED brightness (stops)</string>
     <string name="editor_sim_date_stamp_brightness_tooltip">How strongly the LED exposes the film, in stops above mid-grey. Brighter digits bloom more into the picture. Independent of the exposure slider.</string>
@@ -502,7 +502,7 @@
     <string name="editor_contrast_mask_shadows_tooltip">How strongly large dark areas are lifted toward the middle, to open up shadow detail. 3 is a full mask</string>
     <string name="editor_contrast_mask_core">Untouched midtones</string>
     <string name="editor_contrast_mask_core_tooltip">How many stops of print exposure either side of mid-grey the mask leaves completely alone</string>
-    <string name="editor_contrast_mask_size">Softness (% of frame)</string>
+    <string name="editor_contrast_mask_size" formatted="false">Softness (% of frame)</string>
     <string name="editor_contrast_mask_size_tooltip">Blur of the mask as a percentage of the long edge. Smaller follows shapes more tightly; larger is gentler</string>
 
     <!-- Halation section -->

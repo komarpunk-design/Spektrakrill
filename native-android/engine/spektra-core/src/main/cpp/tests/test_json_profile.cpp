@@ -349,12 +349,20 @@ int main(int argc, char** argv) {
           "profile rejects one-over layer-curve rows");
     bad = {};
     bad.density_layer_layers = 2;
-    check(rejects_profile(make_profile(bad)),
-          "profile rejects one-under layer-curve layers");
+    check(!rejects_profile(make_profile(bad)),
+          "profile accepts supported two-layer curves");
     bad = {};
     bad.density_layer_layers = 4;
+    check(!rejects_profile(make_profile(bad)),
+          "profile accepts supported four-layer curves");
+    bad = {};
+    bad.density_layer_layers = 0;
     check(rejects_profile(make_profile(bad)),
-          "profile rejects one-over layer-curve layers");
+          "profile rejects non-empty tensor with zero layers");
+    bad = {};
+    bad.density_layer_layers = 9;
+    check(rejects_profile(make_profile(bad)),
+          "profile rejects layer count above eight");
     bad = {};
     bad.density_layer_channels = 2;
     check(rejects_profile(make_profile(bad)),
@@ -373,8 +381,8 @@ int main(int argc, char** argv) {
           "profile rejects one-over spectral channels");
     bad = {};
     bad.include_midscale = false;
-    check(rejects_profile(make_profile(bad)),
-          "profile requires data.midscale_neutral_density");
+    check(!rejects_profile(make_profile(bad)),
+          "profile accepts omitted optional midscale neutral density");
     bad = {};
     bad.midscale_json = "{}";
     check(rejects_profile(make_profile(bad)),

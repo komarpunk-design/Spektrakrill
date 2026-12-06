@@ -21,6 +21,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.io.IOException
+import java.security.MessageDigest
 import org.json.JSONObject
 
 /** A payload buffer and the one call that gives its memory back. */
@@ -57,6 +59,21 @@ internal class RenderPayloadCache(
     private val metaFile get() = File(root, "payload.json")
     private val sceneFile get() = File(root, "scene.bin")
 
+    private fun validDigest(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+    private fun digest(kind: String, key: String, width: Int, height: Int, space: String) =
+        MessageDigest.getInstance("SHA-256").apply {
+            // Bind metadata as well as pixels: a same-size payload reinterpreted
+            // with another geometry, colour tag or recipe must also be a miss.
+            update("prerender-v2|$kind|$contractVersion|$key|$width|$height|$space\n".toByteArray(Charsets.UTF_8))
+        }
+
+    private fun updateRange(digest: MessageDigest, data: ByteBuffer, start: Int, count: Int) {
+        val bytes = data.duplicate()
+        bytes.position(start)
+        bytes.limit(start + count)
+        digest.update(bytes)
+    }
+
     /**
      * The stored render for [key], or null for any doubt at all. Never throws: a miss costs a
      * re-render, while a wrong hit publishes someone else's image.
@@ -86,30 +103,36 @@ internal class RenderPayloadCache(
         val height = meta.optInt("height")
         val bytes = meta.optLong("bytes")
         if (width <= 0 || height <= 0) return null
+        val requiredBytes = checkedRgbFloatByteCount(width, height, "pre-render payload")
         // A payload truncated by a killed write or a full disk is a miss, not a crash.
-        if (bytes != payloadFile.length() || bytes != width.toLong() * height * 3L * 4L) {
+        if (bytes != payloadFile.length() || bytes != requiredBytes.toLong()) {
             discard()
             return null
         }
         val colorSpace = runCatching { ColorSpace.valueOf(meta.optString("color_space")) }
             .getOrNull() ?: return null
+        val expectedDigest = meta.optString("sha256")
+        if (!validDigest(expectedDigest)) { discard(); return null }
+        val digest = digest("rgb", key, width, height, colorSpace.name)
         // #176: a plain read into an explicitly owned buffer replaced a PRIVATE mapping whose
         // release callback was empty. The export grades in place, so a mapping paid the
         // copy-on-write for every page anyway; this pays one copy and gets a real release.
         // RandomAccessFile rather than FileChannel.open because minSdk is 24.
         val owned = allocate(bytes)
         try {
-            val target = owned.data.duplicate().order(ByteOrder.nativeOrder())
-            target.position(0)
-            target.limit(bytes.toInt())
+            val target = checkedRgbFloatByteWindow(owned.data, width, height, "pre-render restore")
             java.io.RandomAccessFile(payloadFile, "r").use { file ->
                 val channel: FileChannel = file.channel
                 while (target.hasRemaining()) {
-                    if (channel.read(target) < 0) break
+                    val start = target.position()
+                    val read = channel.read(target)
+                    if (read < 0) break
+                    if (read == 0) throw IOException("pre-render payload read stalled")
+                    updateRange(digest, target, start, read)
                 }
             }
-            if (target.hasRemaining()) {
-                // Shorter than its own metadata claimed a moment ago: treat as truncated.
+            if (target.hasRemaining() || ExportCache.hex(digest.digest()) != expectedDigest) {
+                // A short read or changed bytes must never become exported pixels.
                 owned.release()
                 discard()
                 return null
@@ -141,14 +164,20 @@ internal class RenderPayloadCache(
         metaFile.delete()
         sceneFile.delete()
         val staging = File(root, "payload.tmp")
+        val digest = digest("rgb", key, result.width, result.height, result.colorSpace.name)
         val written = result.acquireDataLease().use { lease ->
-            val source = lease.data.duplicate().order(ByteOrder.nativeOrder())
-            source.position(0)
-            source.limit(result.width * result.height * 3 * 4)
+            val source = checkedRgbFloatByteWindow(lease.data, result.width, result.height, "pre-render store")
             // FileOutputStream truncates on open and needs no java.nio.file (API 26).
             java.io.FileOutputStream(staging).use { out ->
                 var total = 0L
-                while (source.hasRemaining()) total += out.channel.write(source)
+                while (source.hasRemaining()) {
+                    val start = source.position()
+                    val count = out.channel.write(source)
+                    if (count <= 0) throw IOException("pre-render payload write stalled")
+                    updateRange(digest, source, start, count)
+                    total += count
+                }
+                out.fd.sync()
                 total
             }
         }
@@ -162,21 +191,23 @@ internal class RenderPayloadCache(
             .put("width", result.width)
             .put("height", result.height)
             .put("bytes", written)
+            .put("sha256", ExportCache.hex(digest.digest()))
             .put("color_space", result.colorSpace.name)
         // The Ultra HDR scene tap needs the DECODE, which a restored payload no longer has, so it
         // is stored with the render it belongs to. Optional: a payload without it is still valid.
-        if (scene != null && runCatching { writeScene(scene) }.getOrDefault(false)) {
-            meta.put("scene_width", scene.width).put("scene_height", scene.height)
+        val sceneDigest = scene?.let { runCatching { writeScene(key, it) }.getOrNull() }
+        if (scene != null && sceneDigest != null) {
+            meta.put("scene_width", scene.width).put("scene_height", scene.height).put("scene_sha256", sceneDigest)
         }
         metaFile.writeText(meta.toString())
         return true
     }
 
-    private fun writeScene(scene: SceneLuma): Boolean {
+    private fun writeScene(key: String, scene: SceneLuma): String {
         val buf = ByteBuffer.allocate(scene.y.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         buf.asFloatBuffer().put(scene.y)
-        java.io.FileOutputStream(sceneFile).use { it.write(buf.array()) }
-        return true
+        java.io.FileOutputStream(sceneFile).use { it.write(buf.array()); it.fd.sync() }
+        return ExportCache.hex(digest("scene", key, scene.width, scene.height, "Y-linear-f32-le").digest(buf.array()))
     }
 
     /**
@@ -192,9 +223,16 @@ internal class RenderPayloadCache(
             }
             val w = meta.optInt("scene_width")
             val h = meta.optInt("scene_height")
-            if (w <= 0 || h <= 0 || sceneFile.length() != w.toLong() * h * 4L) return@runCatching null
-            val y = FloatArray(w * h)
-            ByteBuffer.wrap(sceneFile.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(y)
+            val expectedDigest = meta.optString("scene_sha256")
+            if (w <= 0 || h <= 0 || !validDigest(expectedDigest)) return@runCatching null
+            val count = Math.multiplyExact(w, h)
+            val bytes = Math.multiplyExact(count, Float.SIZE_BYTES)
+            if (sceneFile.length() != bytes.toLong()) return@runCatching null
+            val data = sceneFile.readBytes()
+            if (data.size != bytes || ExportCache.hex(digest("scene", key, w, h, "Y-linear-f32-le").digest(data)) != expectedDigest)
+                return@runCatching null
+            val y = FloatArray(count)
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(y)
             SceneLuma(w, h, y)
         }.getOrNull()
     }
@@ -215,7 +253,10 @@ internal class RenderPayloadCache(
         runCatching {
             metaFile.isFile && payloadFile.isFile &&
                 JSONObject(metaFile.readText()).let {
-                    it.optString("key") == key && it.optString("contract") == contractVersion
+                    it.optString("key") == key && it.optString("contract") == contractVersion &&
+                        validDigest(it.optString("sha256")) &&
+                        it.optLong("bytes") == payloadFile.length() &&
+                        checkedRgbFloatByteCount(it.optInt("width"), it.optInt("height"), "pre-render cache").toLong() == payloadFile.length()
                 }
         }.getOrDefault(false)
     }
