@@ -1,0 +1,875 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index 1316f4f..1cb24f4 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 154
+-        versionName = "9.84"
++        versionCode = 155
++        versionName = "9.85"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/EditorParamSections.kt b/native-android/app/src/main/java/com/spectrafilm/app/EditorParamSections.kt
+index b9f25a2..2454c7c 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/EditorParamSections.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/EditorParamSections.kt
+@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
+ import androidx.compose.runtime.mutableIntStateOf
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.alpha
++import androidx.compose.ui.platform.LocalResources
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.semantics.contentDescription
+@@ -482,7 +483,7 @@ internal fun SimulationSection(
+                     componentLabels = "σ" to "amt", default = PARAM_DEFAULTS.scanUnsharpMask, parameterPath = "scanner.unsharpMask")
+             }
+             SimPart.OUTPUT -> {
+-                val res = LocalContext.current.resources
++                val res = LocalResources.current
+                 Dropdown(stringResource(R.string.editor_sim_output_color_space), s.outputColorSpace, ColorSpace.entries.toList(),
+                     { it.name }, { s.outputColorSpace = it }, parameterPath = "output.outputColorSpace")
+                 // Opt-in gamut compression (default Off => byte-identical to the
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/GradeCache.kt b/native-android/app/src/main/java/com/spectrafilm/app/GradeCache.kt
+index fd4b2a0..4505b09 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/GradeCache.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/GradeCache.kt
+@@ -242,13 +242,7 @@ internal class GradeCache(
+         } catch (failure: ArithmeticException) {
+             throw IllegalArgumentException("grade cache dimensions overflow: ${width}x$height", failure)
+         }
+-        val src = data.duplicate().order(ByteOrder.nativeOrder())
+-        require(src.isDirect) { "grade cache requires a direct source buffer" }
+-        src.clear()
+-        require(src.remaining() >= requiredBytes) {
+-            "grade cache source is truncated: ${src.remaining()} < $requiredBytes bytes"
+-        }
+-        src.limit(requiredBytes)
++        val src = checkedRgbFloatByteWindow(data, width, height, "grade cache")
+         require(ticket.key == key) { "grade cache store ticket/key mismatch" }
+         val authorizedBeforeAllocation = synchronized(this) {
+             !closed && publicationGeneration == ticket.generation
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/PhotographicControls.kt b/native-android/app/src/main/java/com/spectrafilm/app/PhotographicControls.kt
+index c8ee7c2..1232c48 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/PhotographicControls.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/PhotographicControls.kt
+@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalResources
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ 
+@@ -22,12 +23,12 @@ internal val LocalPhotoExport=staticCompositionLocalOf{PhotoExportAction(false,{
+ }
+ 
+ @Composable internal fun PhotoFileControls(options:ExportOptions,onChange:(ExportOptions)->Unit) {
+-    val ctx=LocalContext.current;val action=LocalPhotoExport.current
+-    Dropdown("Формат файла",options.format,ExportFormat.entries,{ctx.getString(it.labelRes)},{onChange(options.copy(format=it))})
++    val resources=LocalResources.current;val action=LocalPhotoExport.current
++    Dropdown("Формат файла",options.format,ExportFormat.entries,{resources.getString(it.labelRes)},{onChange(options.copy(format=it))})
+     if(options.format==ExportFormat.JPEG||options.format==ExportFormat.ULTRA_HDR)
+         IntSlider("Качество JPEG",options.jpegQuality,1..100,{onChange(options.copy(jpegQuality=it))},default=95)
+     if(!options.format.isHighBitDepth()) {
+-        Dropdown("Размер файла",options.size,ExportSize.entries,{ctx.getString(it.labelRes)},{onChange(options.copy(size=it,customLongEdge=if(it==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)4096 else options.customLongEdge))})
++        Dropdown("Размер файла",options.size,ExportSize.entries,{resources.getString(it.labelRes)},{onChange(options.copy(size=it,customLongEdge=if(it==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)4096 else options.customLongEdge))})
+         if(options.size==ExportSize.CUSTOM && options.customLongEdge in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE)IntSlider("Длинная сторона, пикс.",options.customLongEdge.coerceIn(ExportOptions.MIN_CUSTOM_EDGE,ExportOptions.MAX_CUSTOM_EDGE),ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE,{onChange(options.copy(customLongEdge=it))},default=4096)
+         if(options.size==ExportSize.CUSTOM && options.customLongEdge !in ExportOptions.MIN_CUSTOM_EDGE..ExportOptions.MAX_CUSTOM_EDGE) {
+             LabNote("Длина стороны не задана: сохранится полный размер.")
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/RenderPayloadCache.kt b/native-android/app/src/main/java/com/spectrafilm/app/RenderPayloadCache.kt
+index 508ab8e..b2676c0 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/RenderPayloadCache.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/RenderPayloadCache.kt
+@@ -21,6 +21,8 @@ import java.io.File
+ import java.nio.ByteBuffer
+ import java.nio.ByteOrder
+ import java.nio.channels.FileChannel
++import java.io.IOException
++import java.security.MessageDigest
+ import org.json.JSONObject
+ 
+ /** A payload buffer and the one call that gives its memory back. */
+@@ -57,6 +59,21 @@ internal class RenderPayloadCache(
+     private val metaFile get() = File(root, "payload.json")
+     private val sceneFile get() = File(root, "scene.bin")
+ 
++    private fun validDigest(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
++    private fun digest(kind: String, key: String, width: Int, height: Int, space: String) =
++        MessageDigest.getInstance("SHA-256").apply {
++            // Bind metadata as well as pixels: a same-size payload reinterpreted
++            // with another geometry, colour tag or recipe must also be a miss.
++            update("prerender-v2|$kind|$contractVersion|$key|$width|$height|$space\n".toByteArray(Charsets.UTF_8))
++        }
++
++    private fun updateRange(digest: MessageDigest, data: ByteBuffer, start: Int, count: Int) {
++        val bytes = data.duplicate()
++        bytes.position(start)
++        bytes.limit(start + count)
++        digest.update(bytes)
++    }
++
+     /**
+      * The stored render for [key], or null for any doubt at all. Never throws: a miss costs a
+      * re-render, while a wrong hit publishes someone else's image.
+@@ -86,30 +103,36 @@ internal class RenderPayloadCache(
+         val height = meta.optInt("height")
+         val bytes = meta.optLong("bytes")
+         if (width <= 0 || height <= 0) return null
++        val requiredBytes = checkedRgbFloatByteCount(width, height, "pre-render payload")
+         // A payload truncated by a killed write or a full disk is a miss, not a crash.
+-        if (bytes != payloadFile.length() || bytes != width.toLong() * height * 3L * 4L) {
++        if (bytes != payloadFile.length() || bytes != requiredBytes.toLong()) {
+             discard()
+             return null
+         }
+         val colorSpace = runCatching { ColorSpace.valueOf(meta.optString("color_space")) }
+             .getOrNull() ?: return null
++        val expectedDigest = meta.optString("sha256")
++        if (!validDigest(expectedDigest)) { discard(); return null }
++        val digest = digest("rgb", key, width, height, colorSpace.name)
+         // #176: a plain read into an explicitly owned buffer replaced a PRIVATE mapping whose
+         // release callback was empty. The export grades in place, so a mapping paid the
+         // copy-on-write for every page anyway; this pays one copy and gets a real release.
+         // RandomAccessFile rather than FileChannel.open because minSdk is 24.
+         val owned = allocate(bytes)
+         try {
+-            val target = owned.data.duplicate().order(ByteOrder.nativeOrder())
+-            target.position(0)
+-            target.limit(bytes.toInt())
++            val target = checkedRgbFloatByteWindow(owned.data, width, height, "pre-render restore")
+             java.io.RandomAccessFile(payloadFile, "r").use { file ->
+                 val channel: FileChannel = file.channel
+                 while (target.hasRemaining()) {
+-                    if (channel.read(target) < 0) break
++                    val start = target.position()
++                    val read = channel.read(target)
++                    if (read < 0) break
++                    if (read == 0) throw IOException("pre-render payload read stalled")
++                    updateRange(digest, target, start, read)
+                 }
+             }
+-            if (target.hasRemaining()) {
+-                // Shorter than its own metadata claimed a moment ago: treat as truncated.
++            if (target.hasRemaining() || ExportCache.hex(digest.digest()) != expectedDigest) {
++                // A short read or changed bytes must never become exported pixels.
+                 owned.release()
+                 discard()
+                 return null
+@@ -141,14 +164,20 @@ internal class RenderPayloadCache(
+         metaFile.delete()
+         sceneFile.delete()
+         val staging = File(root, "payload.tmp")
++        val digest = digest("rgb", key, result.width, result.height, result.colorSpace.name)
+         val written = result.acquireDataLease().use { lease ->
+-            val source = lease.data.duplicate().order(ByteOrder.nativeOrder())
+-            source.position(0)
+-            source.limit(result.width * result.height * 3 * 4)
++            val source = checkedRgbFloatByteWindow(lease.data, result.width, result.height, "pre-render store")
+             // FileOutputStream truncates on open and needs no java.nio.file (API 26).
+             java.io.FileOutputStream(staging).use { out ->
+                 var total = 0L
+-                while (source.hasRemaining()) total += out.channel.write(source)
++                while (source.hasRemaining()) {
++                    val start = source.position()
++                    val count = out.channel.write(source)
++                    if (count <= 0) throw IOException("pre-render payload write stalled")
++                    updateRange(digest, source, start, count)
++                    total += count
++                }
++                out.fd.sync()
+                 total
+             }
+         }
+@@ -162,21 +191,23 @@ internal class RenderPayloadCache(
+             .put("width", result.width)
+             .put("height", result.height)
+             .put("bytes", written)
++            .put("sha256", ExportCache.hex(digest.digest()))
+             .put("color_space", result.colorSpace.name)
+         // The Ultra HDR scene tap needs the DECODE, which a restored payload no longer has, so it
+         // is stored with the render it belongs to. Optional: a payload without it is still valid.
+-        if (scene != null && runCatching { writeScene(scene) }.getOrDefault(false)) {
+-            meta.put("scene_width", scene.width).put("scene_height", scene.height)
++        val sceneDigest = scene?.let { runCatching { writeScene(key, it) }.getOrNull() }
++        if (scene != null && sceneDigest != null) {
++            meta.put("scene_width", scene.width).put("scene_height", scene.height).put("scene_sha256", sceneDigest)
+         }
+         metaFile.writeText(meta.toString())
+         return true
+     }
+ 
+-    private fun writeScene(scene: SceneLuma): Boolean {
++    private fun writeScene(key: String, scene: SceneLuma): String {
+         val buf = ByteBuffer.allocate(scene.y.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+         buf.asFloatBuffer().put(scene.y)
+-        java.io.FileOutputStream(sceneFile).use { it.write(buf.array()) }
+-        return true
++        java.io.FileOutputStream(sceneFile).use { it.write(buf.array()); it.fd.sync() }
++        return ExportCache.hex(digest("scene", key, scene.width, scene.height, "Y-linear-f32-le").digest(buf.array()))
+     }
+ 
+     /**
+@@ -192,9 +223,16 @@ internal class RenderPayloadCache(
+             }
+             val w = meta.optInt("scene_width")
+             val h = meta.optInt("scene_height")
+-            if (w <= 0 || h <= 0 || sceneFile.length() != w.toLong() * h * 4L) return@runCatching null
+-            val y = FloatArray(w * h)
+-            ByteBuffer.wrap(sceneFile.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(y)
++            val expectedDigest = meta.optString("scene_sha256")
++            if (w <= 0 || h <= 0 || !validDigest(expectedDigest)) return@runCatching null
++            val count = Math.multiplyExact(w, h)
++            val bytes = Math.multiplyExact(count, Float.SIZE_BYTES)
++            if (sceneFile.length() != bytes.toLong()) return@runCatching null
++            val data = sceneFile.readBytes()
++            if (data.size != bytes || ExportCache.hex(digest("scene", key, w, h, "Y-linear-f32-le").digest(data)) != expectedDigest)
++                return@runCatching null
++            val y = FloatArray(count)
++            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(y)
+             SceneLuma(w, h, y)
+         }.getOrNull()
+     }
+@@ -215,7 +253,10 @@ internal class RenderPayloadCache(
+         runCatching {
+             metaFile.isFile && payloadFile.isFile &&
+                 JSONObject(metaFile.readText()).let {
+-                    it.optString("key") == key && it.optString("contract") == contractVersion
++                    it.optString("key") == key && it.optString("contract") == contractVersion &&
++                        validDigest(it.optString("sha256")) &&
++                        it.optLong("bytes") == payloadFile.length() &&
++                        checkedRgbFloatByteCount(it.optInt("width"), it.optInt("height"), "pre-render cache").toLong() == payloadFile.length()
+                 }
+         }.getOrDefault(false)
+     }
+diff --git a/native-android/app/src/main/java/com/spectrafilm/app/Slideshow.kt b/native-android/app/src/main/java/com/spectrafilm/app/Slideshow.kt
+index 58ba8d3..9940ff0 100644
+--- a/native-android/app/src/main/java/com/spectrafilm/app/Slideshow.kt
++++ b/native-android/app/src/main/java/com/spectrafilm/app/Slideshow.kt
+@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.asImageBitmap
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalResources
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalView
+ import androidx.compose.ui.res.stringResource
+@@ -162,10 +163,8 @@ internal fun LibrarySlideshow(frames: List<LibraryEntry>, start: Int = 0, onClos
+             controls = false
+         }
+     }
+-    val edge = remember(ctx) {
+-        val metrics = ctx.resources.displayMetrics
+-        maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1024, 2560)
+-    }
++    val metrics = LocalResources.current.displayMetrics
++    val edge = maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1024, 2560)
+     Box(
+         Modifier
+             .fillMaxSize()
+diff --git a/native-android/app/src/main/res/values-de/strings_editor.xml b/native-android/app/src/main/res/values-de/strings_editor.xml
+index bf7ef1e..bd7fc1d 100644
+--- a/native-android/app/src/main/res/values-de/strings_editor.xml
++++ b/native-android/app/src/main/res/values-de/strings_editor.xml
+@@ -319,9 +319,9 @@
+     <string name="editor_sim_date_stamp_color_orange">Orange</string>
+     <string name="editor_sim_date_stamp_color_red">Rot</string>
+     <string name="editor_sim_date_stamp_color_amber">Bernstein</string>
+-    <string name="editor_sim_date_stamp_size">Ziffernhöhe (% der kurzen Kante)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Ziffernhöhe (% der kurzen Kante)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">Wie hoch die Ziffern sind, in Prozent der kurzen Bildkante.</string>
+-    <string name="editor_sim_date_stamp_margin">Abstand (% der kurzen Kante)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Abstand (% der kurzen Kante)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">Abstand des Aufdrucks von der Ecke, in Prozent der kurzen Bildkante.</string>
+     <string name="editor_sim_date_stamp_brightness">LED-Helligkeit (Blenden)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">Wie stark die LED den Film belichtet, in Blenden über Mittelgrau. Hellere Ziffern blühen stärker ins Bild. Unabhängig vom Belichtungsregler.</string>
+@@ -430,7 +430,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">Blenden, um die eine große dunkle Fläche zur Mitte hin angehoben wird, um Zeichnung in den Tiefen zu öffnen</string>
+     <string name="editor_contrast_mask_core">Unberührte Mitteltöne</string>
+     <string name="editor_contrast_mask_core_tooltip">Wie viele Blenden zu beiden Seiten von Mittelgrau die Maske völlig unberührt lässt</string>
+-    <string name="editor_contrast_mask_size">Weichheit (% des Bildes)</string>
++    <string name="editor_contrast_mask_size" formatted="false">Weichheit (% des Bildes)</string>
+     <string name="editor_contrast_mask_size_tooltip">Weichzeichnung der Maske in Prozent der langen Kante. Kleiner folgt Formen enger; größer ist sanfter</string>
+     <string name="editor_hal_title">Lichthof</string>
+     <string name="editor_hal_amount">Lichthof-Stärke</string>
+diff --git a/native-android/app/src/main/res/values-es/strings_editor.xml b/native-android/app/src/main/res/values-es/strings_editor.xml
+index cc8c08b..f20f8ea 100644
+--- a/native-android/app/src/main/res/values-es/strings_editor.xml
++++ b/native-android/app/src/main/res/values-es/strings_editor.xml
+@@ -321,9 +321,9 @@
+     <string name="editor_sim_date_stamp_color_orange">Naranja</string>
+     <string name="editor_sim_date_stamp_color_red">Rojo</string>
+     <string name="editor_sim_date_stamp_color_amber">Ámbar</string>
+-    <string name="editor_sim_date_stamp_size">Altura de los dígitos (% del lado corto)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Altura de los dígitos (% del lado corto)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">Altura de los dígitos, como porcentaje del lado corto de la imagen.</string>
+-    <string name="editor_sim_date_stamp_margin">Margen (% del lado corto)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Margen (% del lado corto)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">Distancia de la impresión a la esquina, como porcentaje del lado corto de la imagen.</string>
+     <string name="editor_sim_date_stamp_brightness">Brillo del LED (pasos)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">Con qué fuerza expone el LED la película, en pasos por encima del gris medio. Los dígitos más brillantes florecen más en la imagen. Independiente del regulador de exposición.</string>
+@@ -432,7 +432,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">Pasos que una gran zona oscura se sube hacia el centro, para abrir el detalle de las sombras</string>
+     <string name="editor_contrast_mask_core">Medios tonos intactos</string>
+     <string name="editor_contrast_mask_core_tooltip">Cuántos pasos a cada lado del gris medio deja la máscara completamente intactos</string>
+-    <string name="editor_contrast_mask_size">Suavidad (% del encuadre)</string>
++    <string name="editor_contrast_mask_size" formatted="false">Suavidad (% del encuadre)</string>
+     <string name="editor_contrast_mask_size_tooltip">Desenfoque de la máscara como porcentaje del lado largo. Más pequeño sigue las formas más de cerca; más grande es más suave</string>
+     <string name="editor_hal_title">Halación</string>
+     <string name="editor_hal_amount">Cantidad de halación</string>
+diff --git a/native-android/app/src/main/res/values-fr/strings_editor.xml b/native-android/app/src/main/res/values-fr/strings_editor.xml
+index 09857a7..c646482 100644
+--- a/native-android/app/src/main/res/values-fr/strings_editor.xml
++++ b/native-android/app/src/main/res/values-fr/strings_editor.xml
+@@ -321,9 +321,9 @@
+     <string name="editor_sim_date_stamp_color_orange">Orange</string>
+     <string name="editor_sim_date_stamp_color_red">Rouge</string>
+     <string name="editor_sim_date_stamp_color_amber">Ambre</string>
+-    <string name="editor_sim_date_stamp_size">Hauteur des chiffres (% du petit côté)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Hauteur des chiffres (% du petit côté)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">Hauteur des chiffres, en pourcentage du petit côté de l’image.</string>
+-    <string name="editor_sim_date_stamp_margin">Retrait (% du petit côté)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Retrait (% du petit côté)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">Distance entre l’impression et le coin, en pourcentage du petit côté de l’image.</string>
+     <string name="editor_sim_date_stamp_brightness">Luminosité de la LED (IL)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">Force avec laquelle la LED expose le film, en IL au-dessus du gris moyen. Des chiffres plus lumineux débordent davantage dans l’image. Indépendant du curseur d’exposition.</string>
+@@ -432,7 +432,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">Nombre d’IL dont une grande zone sombre est relevée vers le milieu, pour ouvrir le détail des ombres</string>
+     <string name="editor_contrast_mask_core">Tons moyens intacts</string>
+     <string name="editor_contrast_mask_core_tooltip">Combien d’IL de part et d’autre du gris moyen le masque laisse totalement intacts</string>
+-    <string name="editor_contrast_mask_size">Douceur (% du cadre)</string>
++    <string name="editor_contrast_mask_size" formatted="false">Douceur (% du cadre)</string>
+     <string name="editor_contrast_mask_size_tooltip">Flou du masque en pourcentage du grand côté. Plus petit suit les formes de plus près ; plus grand est plus doux</string>
+     <string name="editor_hal_title">Halation</string>
+     <string name="editor_hal_amount">Intensité de l’halation</string>
+diff --git a/native-android/app/src/main/res/values-ja/strings_editor.xml b/native-android/app/src/main/res/values-ja/strings_editor.xml
+index 4982ca3..d655c7c 100644
+--- a/native-android/app/src/main/res/values-ja/strings_editor.xml
++++ b/native-android/app/src/main/res/values-ja/strings_editor.xml
+@@ -317,9 +317,9 @@
+     <string name="editor_sim_date_stamp_color_orange">オレンジ</string>
+     <string name="editor_sim_date_stamp_color_red">赤</string>
+     <string name="editor_sim_date_stamp_color_amber">アンバー</string>
+-    <string name="editor_sim_date_stamp_size">数字の高さ（短辺の%）</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">数字の高さ（短辺の%）</string>
+     <string name="editor_sim_date_stamp_size_tooltip">数字の高さを写真の短辺に対する割合で指定します。</string>
+-    <string name="editor_sim_date_stamp_margin">余白（短辺の%）</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">余白（短辺の%）</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">写し込みの角からの距離を写真の短辺に対する割合で指定します。</string>
+     <string name="editor_sim_date_stamp_brightness">LEDの明るさ（段）</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">LEDがフィルムを露光する強さ（中間グレーより何段上か）。明るい数字ほど写真ににじみます。露光量スライダーとは独立です。</string>
+@@ -428,7 +428,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">大きな暗い領域を中間に向けて持ち上げる量（段）。シャドウのディテールを開きます</string>
+     <string name="editor_contrast_mask_core">中間調の保護範囲</string>
+     <string name="editor_contrast_mask_core_tooltip">ミドルグレーの上下何段をマスクがまったく変えずに残すか</string>
+-    <string name="editor_contrast_mask_size">柔らかさ（フレームの%）</string>
++    <string name="editor_contrast_mask_size" formatted="false">柔らかさ（フレームの%）</string>
+     <string name="editor_contrast_mask_size_tooltip">長辺に対する割合で表したマスクのぼかし。小さいほど形に密着し、大きいほど穏やかになります</string>
+     <string name="editor_hal_title">ハレーション</string>
+     <string name="editor_hal_amount">ハレーション量</string>
+diff --git a/native-android/app/src/main/res/values-ko/strings_editor.xml b/native-android/app/src/main/res/values-ko/strings_editor.xml
+index b063859..09e4b03 100644
+--- a/native-android/app/src/main/res/values-ko/strings_editor.xml
++++ b/native-android/app/src/main/res/values-ko/strings_editor.xml
+@@ -317,9 +317,9 @@
+     <string name="editor_sim_date_stamp_color_orange">주황</string>
+     <string name="editor_sim_date_stamp_color_red">빨강</string>
+     <string name="editor_sim_date_stamp_color_amber">호박색</string>
+-    <string name="editor_sim_date_stamp_size">숫자 높이(짧은 변의 %)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">숫자 높이(짧은 변의 %)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">숫자의 높이를 사진 짧은 변에 대한 비율로 지정합니다.</string>
+-    <string name="editor_sim_date_stamp_margin">여백(짧은 변의 %)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">여백(짧은 변의 %)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">각인과 모서리 사이의 거리를 사진 짧은 변에 대한 비율로 지정합니다.</string>
+     <string name="editor_sim_date_stamp_brightness">LED 밝기(스톱)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">LED가 필름을 노광하는 세기(중간 회색보다 몇 스톱 위). 밝은 숫자일수록 사진에 더 번집니다. 노출 슬라이더와는 별개입니다.</string>
+@@ -428,7 +428,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">넓은 어두운 영역을 중간 쪽으로 올리는 양(스톱). 섀도 디테일을 열어 줍니다</string>
+     <string name="editor_contrast_mask_core">보호할 중간 톤</string>
+     <string name="editor_contrast_mask_core_tooltip">중간 회색 위아래로 몇 스톱을 마스크가 전혀 건드리지 않을지</string>
+-    <string name="editor_contrast_mask_size">부드러움 (프레임의 %)</string>
++    <string name="editor_contrast_mask_size" formatted="false">부드러움 (프레임의 %)</string>
+     <string name="editor_contrast_mask_size_tooltip">긴 변에 대한 비율로 나타낸 마스크 흐림. 작을수록 형태를 촘촘히 따르고, 클수록 부드럽습니다</string>
+     <string name="editor_hal_title">헐레이션</string>
+     <string name="editor_hal_amount">헐레이션 양</string>
+diff --git a/native-android/app/src/main/res/values-pt-rBR/strings_editor.xml b/native-android/app/src/main/res/values-pt-rBR/strings_editor.xml
+index 78ee43a..d89fbd5 100644
+--- a/native-android/app/src/main/res/values-pt-rBR/strings_editor.xml
++++ b/native-android/app/src/main/res/values-pt-rBR/strings_editor.xml
+@@ -321,9 +321,9 @@
+     <string name="editor_sim_date_stamp_color_orange">Laranja</string>
+     <string name="editor_sim_date_stamp_color_red">Vermelho</string>
+     <string name="editor_sim_date_stamp_color_amber">Âmbar</string>
+-    <string name="editor_sim_date_stamp_size">Altura dos dígitos (% do lado menor)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Altura dos dígitos (% do lado menor)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">Altura dos dígitos, como porcentagem do lado menor da imagem.</string>
+-    <string name="editor_sim_date_stamp_margin">Recuo (% do lado menor)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Recuo (% do lado menor)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">Distância da impressão até o canto, como porcentagem do lado menor da imagem.</string>
+     <string name="editor_sim_date_stamp_brightness">Brilho do LED (pontos)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">Com que força o LED expõe o filme, em pontos acima do cinza médio. Dígitos mais claros florescem mais na imagem. Independente do controle de exposição.</string>
+@@ -432,7 +432,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">Pontos que uma grande área escura é levantada para o meio, para abrir o detalhe das sombras</string>
+     <string name="editor_contrast_mask_core">Meios-tons intocados</string>
+     <string name="editor_contrast_mask_core_tooltip">Quantos pontos de cada lado do cinza médio a máscara deixa completamente intocados</string>
+-    <string name="editor_contrast_mask_size">Suavidade (% do quadro)</string>
++    <string name="editor_contrast_mask_size" formatted="false">Suavidade (% do quadro)</string>
+     <string name="editor_contrast_mask_size_tooltip">Desfoque da máscara como porcentagem do lado maior. Menor segue as formas mais de perto; maior é mais suave</string>
+     <string name="editor_hal_title">Halação</string>
+     <string name="editor_hal_amount">Quantidade de halação</string>
+diff --git a/native-android/app/src/main/res/values-ru/strings_native_controls.xml b/native-android/app/src/main/res/values-ru/strings_native_controls.xml
+index 2ee9db4..3fe0446 100644
+--- a/native-android/app/src/main/res/values-ru/strings_native_controls.xml
++++ b/native-android/app/src/main/res/values-ru/strings_native_controls.xml
+@@ -3,7 +3,7 @@
+     <string name="editor_contrast_mask_core">Неизменяемые средние тона</string>
+     <string name="editor_contrast_mask_highlights">Света</string>
+     <string name="editor_contrast_mask_shadows">Тени</string>
+-    <string name="editor_contrast_mask_size">Мягкость · % кадра</string>
++    <string name="editor_contrast_mask_size" formatted="false">Мягкость · % кадра</string>
+     <string name="editor_coup_amount">Сила эффекта</string>
+     <string name="editor_coup_bleed_radius">Радиус цветового влияния · мкм</string>
+     <string name="editor_coup_bleed_tail">Дальний хвост цветового влияния · мкм</string>
+@@ -83,8 +83,8 @@
+     <string name="editor_sim_date_stamp_brightness">Яркость светодиодов · ступени</string>
+     <string name="editor_sim_date_stamp_color">Цвет светодиодов</string>
+     <string name="editor_sim_date_stamp_corner">Угол кадра</string>
+-    <string name="editor_sim_date_stamp_margin">Отступ · % короткой стороны</string>
+-    <string name="editor_sim_date_stamp_size">Высота цифр · % короткой стороны</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Отступ · % короткой стороны</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Высота цифр · % короткой стороны</string>
+     <string name="editor_sim_date_stamp_text">Надпись</string>
+     <string name="editor_sim_enlarger_lens_blur">Размытие объектива увеличителя</string>
+     <string name="editor_sim_film_format">Формат плёнки · мм</string>
+diff --git a/native-android/app/src/main/res/values-zh-rCN/strings_editor.xml b/native-android/app/src/main/res/values-zh-rCN/strings_editor.xml
+index aea1e8f..eb8f393 100644
+--- a/native-android/app/src/main/res/values-zh-rCN/strings_editor.xml
++++ b/native-android/app/src/main/res/values-zh-rCN/strings_editor.xml
+@@ -392,7 +392,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">大面积暗部向中间调提亮的档数，用于打开阴影细节</string>
+     <string name="editor_contrast_mask_core">不受影响的中间调</string>
+     <string name="editor_contrast_mask_core_tooltip">中灰两侧完全不处理的档数范围</string>
+-    <string name="editor_contrast_mask_size">柔和度（画幅 %）</string>
++    <string name="editor_contrast_mask_size" formatted="false">柔和度（画幅 %）</string>
+     <string name="editor_contrast_mask_size_tooltip">蒙版模糊量，占长边的百分比。越小越贴合形状；越大越柔和</string>
+     <string name="editor_hal_title">光晕</string>
+     <string name="editor_hal_amount">光晕量</string>
+diff --git a/native-android/app/src/main/res/values-zh-rCN/strings_zh_draft.xml b/native-android/app/src/main/res/values-zh-rCN/strings_zh_draft.xml
+index 1cdab20..7f0b64d 100644
+--- a/native-android/app/src/main/res/values-zh-rCN/strings_zh_draft.xml
++++ b/native-android/app/src/main/res/values-zh-rCN/strings_zh_draft.xml
+@@ -41,9 +41,9 @@
+     <string name="editor_sim_date_stamp_color_orange">橙色</string>
+     <string name="editor_sim_date_stamp_color_red">红色</string>
+     <string name="editor_sim_date_stamp_color_amber">琥珀色</string>
+-    <string name="editor_sim_date_stamp_size">数字高度（短边的 %）</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">数字高度（短边的 %）</string>
+     <string name="editor_sim_date_stamp_size_tooltip">数字的高度，以画面短边的百分比表示。</string>
+-    <string name="editor_sim_date_stamp_margin">边距（短边的 %）</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">边距（短边的 %）</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">印字到角落的距离，以画面短边的百分比表示。</string>
+     <string name="editor_sim_date_stamp_brightness">LED 亮度（档）</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">LED 对胶片的曝光强度，以高于中灰的档数表示。数字越亮，向画面中晕开得越多。与曝光滑块无关。</string>
+diff --git a/native-android/app/src/main/res/values/strings_editor.xml b/native-android/app/src/main/res/values/strings_editor.xml
+index 6d7f922..9a211c1 100644
+--- a/native-android/app/src/main/res/values/strings_editor.xml
++++ b/native-android/app/src/main/res/values/strings_editor.xml
+@@ -385,9 +385,9 @@
+     <string name="editor_sim_date_stamp_color_orange">Orange</string>
+     <string name="editor_sim_date_stamp_color_red">Red</string>
+     <string name="editor_sim_date_stamp_color_amber">Amber</string>
+-    <string name="editor_sim_date_stamp_size">Digit height (% of short edge)</string>
++    <string name="editor_sim_date_stamp_size" formatted="false">Digit height (% of short edge)</string>
+     <string name="editor_sim_date_stamp_size_tooltip">How tall the digits are, as a percentage of the picture\'s short edge.</string>
+-    <string name="editor_sim_date_stamp_margin">Inset (% of short edge)</string>
++    <string name="editor_sim_date_stamp_margin" formatted="false">Inset (% of short edge)</string>
+     <string name="editor_sim_date_stamp_margin_tooltip">Distance of the imprint from the corner, as a percentage of the picture\'s short edge.</string>
+     <string name="editor_sim_date_stamp_brightness">LED brightness (stops)</string>
+     <string name="editor_sim_date_stamp_brightness_tooltip">How strongly the LED exposes the film, in stops above mid-grey. Brighter digits bloom more into the picture. Independent of the exposure slider.</string>
+@@ -502,7 +502,7 @@
+     <string name="editor_contrast_mask_shadows_tooltip">How strongly large dark areas are lifted toward the middle, to open up shadow detail. 3 is a full mask</string>
+     <string name="editor_contrast_mask_core">Untouched midtones</string>
+     <string name="editor_contrast_mask_core_tooltip">How many stops of print exposure either side of mid-grey the mask leaves completely alone</string>
+-    <string name="editor_contrast_mask_size">Softness (% of frame)</string>
++    <string name="editor_contrast_mask_size" formatted="false">Softness (% of frame)</string>
+     <string name="editor_contrast_mask_size_tooltip">Blur of the mask as a percentage of the long edge. Smaller follows shapes more tightly; larger is gentler</string>
+ 
+     <!-- Halation section -->
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/GradeCacheTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/GradeCacheTest.kt
+index 6889e66..48e1daa 100644
+--- a/native-android/app/src/test/java/com/spectrafilm/app/GradeCacheTest.kt
++++ b/native-android/app/src/test/java/com/spectrafilm/app/GradeCacheTest.kt
+@@ -107,6 +107,28 @@ class GradeCacheTest {
+     private fun key(film: String = "kodak_portra_400", edge: Int = 640, rotation: Int = 0) =
+         GradeCache.Key(engineParams = params(film), decode = decodeKey(edge, rotation))
+ 
++    @Test fun storeHonoursTheLogicalBufferWindow() {
++        val source = ByteBuffer.allocateDirect(W * H * 12 + 48).order(ByteOrder.nativeOrder())
++        source.asFloatBuffer().put(0, -999f)
++        source.position(24)
++        val pixels = source.slice().order(ByteOrder.nativeOrder()).asFloatBuffer()
++        for (i in 0 until W * H * 3) pixels.put(i, .25f + i * .01f)
++        source.limit(24 + W * H * 12)
++        cache().use { cache ->
++            assertTrue(store(cache, data = source))
++            cache.lookup(key())!!.use { hit -> hit.withScratch { scratch ->
++                for (i in 0 until W * H * 3) assertEquals(.25f + i * .01f, scratch.asFloatBuffer().get(i), 0f)
++            } }
++        }
++        assertEquals(24, source.position())
++    }
++
++    @Test(expected = IllegalArgumentException::class)
++    fun storeRejectsATruncatedLimitEvenWhenCapacityIsLargeEnough() {
++        val source = buf(1f).apply { limit(capacity() - 4) }
++        cache().use { store(it, data = source) }
++    }
++
+     @Test
+     fun storeLookup_roundTripsDimsAndContent() {
+         val cache = cache()
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/RenderPayloadCacheTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/RenderPayloadCacheTest.kt
+index dd76dda..6ef0908 100644
+--- a/native-android/app/src/test/java/com/spectrafilm/app/RenderPayloadCacheTest.kt
++++ b/native-android/app/src/test/java/com/spectrafilm/app/RenderPayloadCacheTest.kt
+@@ -126,6 +126,65 @@ class RenderPayloadCacheTest {
+         assertEquals(0L, cache().sizeBytes())
+     }
+ 
++    @Test fun `same length corrupted payload is rejected before pixels are returned`() {
++        val store = cache()
++        result(4, 3) { .5f }.use { assertTrue(store.put("k", it)) }
++        val payload = File(root, "payload.bin")
++        val bytes = payload.readBytes().apply { this[0] = (this[0].toInt() xor 1).toByte() }
++        payload.writeBytes(bytes)
++        assertNull(store.get("k")?.also { it.close() })
++        assertEquals(allocations, releases)
++    }
++
++    @Test fun `payload stores pixels from the logical source window`() {
++        val source = ByteBuffer.allocateDirect(48 + 4*3*12).order(ByteOrder.nativeOrder())
++        source.asFloatBuffer().put(0, -999f)
++        source.position(24)
++        val pixels = source.slice().order(ByteOrder.nativeOrder()).asFloatBuffer()
++        for (i in 0 until 4*3*3) pixels.put(i, .25f+i*.01f)
++        source.limit(24+4*3*12)
++        val store=cache()
++        SimResult.fromExternalBuffer(source,4,3,ColorSpace.SRGB) {}.use { assertTrue(store.put("k",it)) }
++        requireNotNull(store.get("k")).use { it.acquireDataLease().use { lease ->
++            val restored=lease.data.asFloatBuffer()
++            for(i in 0 until 4*3*3)assertEquals(.25f+i*.01f,restored.get(i),0f)
++        } }
++    }
++
++    @Test fun `same length corrupted scene tap is discarded without losing valid RGB`() {
++        val store=cache()
++        result(2,2) { .5f }.use { assertTrue(store.put("k",it,SceneLuma(2,2,FloatArray(4) { 2f }))) }
++        val scene=File(root,"scene.bin")
++        scene.writeBytes(scene.readBytes().apply { this[0]=(this[0].toInt() xor 1).toByte() })
++        assertNull(store.getScene("k"))
++        assertNotNull(store.get("k")?.also { it.close() })
++    }
++
++    @Test fun `digest binds recipe geometry and colour tag as well as payload bytes`() {
++        for (mutation in listOf<(org.json.JSONObject) -> Unit>(
++            { it.put("width", 6).put("height", 2) },
++            { it.put("color_space", "ADOBE_RGB") },
++            { it.put("key", "other") },
++        )) {
++            val store=cache()
++            result(4,3) { .5f }.use { assertTrue(store.put("k",it)) }
++            val file=File(root,"payload.json")
++            val metadata=org.json.JSONObject(file.readText())
++            mutation(metadata);file.writeText(metadata.toString())
++            assertNull(store.get(metadata.getString("key"))?.also { it.close() })
++        }
++    }
++
++    @Test fun `truncated logical source does not become a valid cached payload`() {
++        val source=ByteBuffer.allocateDirect(4*3*12).apply { limit(capacity()-4) }
++        val store=cache()
++        SimResult.fromExternalBuffer(source,4,3,ColorSpace.SRGB) {}.use {
++            assertTrue(!store.put("k",it))
++        }
++        assertNull(store.get("k"))
++        assertTrue(!store.holds("k"))
++    }
++
+     @Test
+     fun `the key ignores container choices and tracks the engine inputs`() {
+         val source = ExportCacheKey.Source("abc", 10L, 4096, "kind=IMAGE")
+diff --git a/native-android/docs/FUNCTIONAL_AUDIT_985.md b/native-android/docs/FUNCTIONAL_AUDIT_985.md
+new file mode 100644
+index 0000000..76f7c4a
+--- /dev/null
++++ b/native-android/docs/FUNCTIONAL_AUDIT_985.md
+@@ -0,0 +1,71 @@
++# Spektrafilm Lab 9.85 — функциональный аудит
++
++Дата: 6 декабря 2026. База: 9.84, `3f002f8c2b115c48ca467f3c85f471c7e99ef128`. Ветка: `fix/functional-audit-985`.
++
++## Результат и границы
++
++Исправлены пять воспроизводимых ошибок кэшей и две ошибки резидентного GPU API. Новый APK собран из этих исходников. Все перечисленные ниже доступные проверки завершились успешно. Это не гарантия отсутствия любых ошибок при любом сочетании параметров и не замена проверке на физическом телефоне.
++
++Резидентный frame API пока не подключён к обычному конвейеру приложения: его исправления не следует выдавать за установленную причину полос пользовательского экспорта или за новое ускорение Lab. Алгоритмы плёнки, профили сканеров, диапазоны настроек и навигация не переписывались; функции не удалялись.
++
++## Найденные и исправленные ошибки
++
++| № | Сбой до исправления | Исправление и проверка |
++|---|---|---|
++| C1 | GradeCache очищал position/limit источника перед копированием. У смещённого буфера вместо первого пикселя появлялся префикс. Тест получил −999 вместо 0.25. | Копируется точное логическое RGB-окно от текущего position. Независимые lease и исходный position сохраняются. |
++| C2 | GradeCache принимал обрезанное логическое окно при достаточной capacity. | Проверяется remaining для полного width×height×3 float32; такой источник отклоняется до публикации кэша. |
++| C3 | Pre-render payload тоже копировался от начала allocation вместо текущего position. | Запись и восстановление используют проверенное RGB-окно; лишний префикс/суффикс не попадает в изображение. |
++| C4 | Изменённый RGB payload той же длины принимался за корректный экспорт. | SHA-256 вычисляется в проходе записи/чтения. Он связывает байты, recipe key, версию контракта, размеры и цветовой тег. Неисправный кэш отклоняется; приложение пересчитывает изображение. Отдельно проверены подмена геометрии, тега и ключа. Старый кэш без digest безопасно пересчитывается; настройки пользователя не сбрасываются. |
++| C5 | Изменённая HDR scene-tap карта той же длины принималась как настоящая. | Отдельный digest карты связан с ключом, геометрией и float32-форматом. Неисправная карта не возвращается, исправные RGB сохраняются для последующего экспорта; размеры проверяются без переполнения. |
++| G1 | Дескрипторы resident GPU-цепочки не обновлялись при смене front/back буфера, если ёмкость оставалась достаточной. Два вычитания возвращали исходные 0.8 вместо 0.6/0.4/0.2. | Каждый resident-проход получает актуальные input/output bindings. Проверены цепочки из 1/2/3/4/7 действий, повторное открытие и четыре геометрии. |
++| G2 | Resident Unsharp записывал второй буфер, но текущая плоскость не переключалась: результат терялся (0.8 вместо 1.01). | Все шейдеры, записывающие плоскость, корректно переключают front; MODE_MAX без результата-плоскости его не меняет. Mix/Unsharp проверены между предыдущей и следующей коррекцией. |
++
++Пять новых cache-тестов первоначально падали на старом коде; после исправления проходят. Оба GPU-сбоя воспроизведены настоящим Vulkan-dispatch на Mesa Lavapipe, а не только чтением кода. Полный код нового `resident_chain_probe.cpp` сохранён с проектом.
++
++## Что проверено
++
++| Область | Проверки |
++|---|---|
++| Импорт изображений и RAW | Buffer/fd, некорректные и усечённые входы, геометрия, границы памяти, precision/уровни, CAT02 WB, proxy/resample, inset crop, конкурентный LibRaw/LJPEG и освобождение native allocations. 13 host CTest с ASan/UBSan/LeakSanitizer и 32 Kotlin-теста модуля RAW. |
++| Плёнка и экспериментальные модели | Загрузка всех bundled-профилей, золотые результаты CPU, экспонометр, crop/ROI, зерно и подслои, Arctic, RMS, Langmuir, Layered Transport, кеширование, отмена и повторная обработка. |
++| Сканирование и вывод | Nikon/Noritsu, Digital Reference/Auto Levels/Lab Scan, маршруты настоящего негатива и слайда, gamma/gamut, контекст кадра, совпадение preview/export. 34 расширенных CTest и 8 актуальных scanner CTest. |
++| Сканеры NegPy | 153 сравнения с оригинальным NegPy: таблицы, кривые, интерполяция и интеграция при эквивалентных данных. Максимальная ошибка кривых в этом прогоне — 0. |
++| Noritsu | 12 контрольных результатов побитно совпали с сохранённой базой до изменений. OEM-код и заводские параметры не менялись. |
++| Режим без GPU | Три дополнительных production-пробы при недоступном Vulkan-драйвере: interactive cache, preview/export, политика ускорения. В последней — 36 receiver-путей с точным CPU fallback. |
++| Экспорт файлов | Настоящие JPEG/PNG encode/decode через native Skia в Robolectric; исходный пресет «слайд», multi-band pack, cache restore, grade и resize. Отдельные native PNG16/TIFF-тесты проходят независимое чтение пикселей/метаданных, float32 и PackBits, CRC, ошибки записи и отмену. |
++| Состояние и UI | Полный app unit/UI-набор: пресеты и миграции, навигация, точные значения, undo/redo/reset, локальные маски, история и восстановление сессии, библиотека/пакетные очереди, источники и разрешения, экспортные транзакции. |
++| Фоновая работа | Job-owned wake-lock, foreground-service, отмена и освобождение ресурсов покрыты тестами приложения. Настоящее гашение экрана и ограничения производителя телефона не проверялись аппаратно. |
++| Нативные входы и память | 6 отдельных CTest под ASan/UBSan: JNI, исключения workers, FFT и отказ scratch, LRU LUT, NPY, JSON/профили. Все bundled-профили загружаются. |
++
++Итог Android/JVM: **1 664 теста**, без ошибок, падений и пропусков: приложение 1 593; движок 27; RAW 32; PNG writer 6; TIFF writer 6.
++
++Итог отдельных CTest: **34 + 8 + 13 + 6**. Эти наборы частично пересекаются; их нельзя складывать с Kotlin-тестами как число уникальных пользовательских функций. Дополнительно прошли три CPU/fallback-пробы, native PNG/TIFF executables и сравнения NegPy/Noritsu.
++
++## Android Lint и подписи интерфейса
++
++Полный `:app:lintRelease` завершился успешно: 0 ошибок, 1533 предупреждений, 1 рекомендация. Подробный отчёт сохранён вместе с результатами тестов.
++
++- Lint обнаружил две ошибки Compose: формат и размер экспортного файла читали подписи через LocalContext, поэтому после изменения конфигурации могли сохранять старые значения ресурсов. Использован LocalResources — он отслеживает конфигурацию Compose. Аналогичные предупреждения исправлены в подписях гамута и чтении display metrics для слайд-шоу.
++- Три вида подписей с буквальным знаком процента (размер/отступ даты и мягкость маски) ошибочно воспринимались как форматные шаблоны. Во всех переводах они помечены `formatted="false"`; текст, единицы и диапазоны не менялись.
++- Предупреждения InlinedApi проверены: ACCESS_MEDIA_LOCATION/POST_NOTIFICATIONS запрашиваются после SDK-проверок, типы foreground-service выбираются для соответствующей версии API. Это встроенные константы, не вызовы отсутствующих методов.
++- Оставшиеся предупреждения о неполных переводах, стиле и обновлениях зависимостей не являются доказанными сбоями обработки. Они сохраняются в приложенном Lint-отчёте; массовая замена зависимостей и переводов в этот патч не включена.
++
++## Восстановление тестовых стендов
++
++- Стенд JSON-профилей не собирался: для фактического `print_digest` не были включены autoexposure и crop_resize. Зависимости добавлены.
++- Старые ожидания этого стенда требовали ровно три подслоя и обязательный midscale trace. Текущий загрузчик давно поддерживает 1..8 подслоёв и опциональный trace. Проверки приведены к этому контракту, дополнены отказами для 0 и 9 слоёв; алгоритм и загрузчик ради теста не ограничивались.
++- `scan_workstation_probe` ожидал игнорирования слайдовых операторов. С версии 9.83 они должны работать. Теперь тест проверяет их влияние и одинаковый результат preview/export.
++
++## Ограничения среды и непроверенное
++
++- Нет подключённого Android-устройства. Физические Adreno/Mali, установка/реальный интерфейс APK, съёмка камерой, screen-off/Doze/ограничения производителя и поведение сторонних SAF-провайдеров не проверены end-to-end на телефоне.
++- Vulkan-проверки выполнены программным Mesa Lavapipe. Unit/UI-проверки — JVM/Robolectric, где применимо native Skia. Это не измерение быстродействия мобильного GPU.
++- Численная паритетность не доказывает фотографическую точность относительно настоящего Noritsu/Nikon/Frontier/Pakon. Нужны измеренные аппаратные эталоны.
++- Не все мыслимые комбинации параметров и разрешений перебраны. Незавершённые ускорения из старого аудита (например, GPU RMS или полноценная tiled Lab-обработка) не выдаются за реализованные функции.
++- Именно полосы на телефоне пользователя из прежнего сообщения не воспроизведены; нельзя утверждать, что причиной были C1–C5 или G1–G2. Защита GPU-экспорта 9.84 сохранена и повторно проверена.
++- Первый RAW ASan-прогон в sandbox остановился из-за запрета LeakSanitizer на исследование потоков. После запуска вне этого ограничения все 13 тестов прошли; sanitizers не отключались.
++- Один полный JVM-прогон остановился из-за заполненного диска среды. Удалены только три сгенерированных синтетических `.npy` из старых тестов (сохранены SHA-256, PNG и предыдущие отчёты). После освобождения места весь прогон повторён успешно. Фотографии, исходники и APK не удалялись.
++
++## Сборка
++
++APK: 9.85 / versionCode 155, `app.spektrafilm.lab`, ARM64, minSdk 24. Перед выдачей отдельно проверяются подпись, ZIP CRC, выравнивание native-библиотек 16 KiB и полное скачивание по публичному адресу. Исходники и релиз хранятся отдельно, без замены main или прежних релизов.
+diff --git a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
+index 1a8a643..c04ba48 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
+@@ -2979,9 +2979,8 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
+     // MODE_MAX produces its answer in the table buffer, not in the plane, so it
+     // is the one mode with no destination at all.
+     const bool writes_plane = r.mode != kFilmModeMax;
+-    // The blend modes read their destination as well as write it, so the
+-    // resident pair cannot ping-pong: `a` and `out` are the same half.
+-    const bool in_place = r.mode == kFilmModeUnsharp;
++    // Every writing shader reads src and writes dst; even MODE_UNSHARP
++    // does not read dst. All of them therefore advance the resident pair.
+     if (!resident) {
+         if ((r.src_f64 == nullptr) == (r.src_f32 == nullptr)) return give_up("bad-source");
+         if (writes_plane && (r.dst_f64 == nullptr) == (r.dst_f32 == nullptr))
+@@ -3041,8 +3040,10 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
+         if (!c.ensureBuf(s.cmfB, tblBBytes)) break;
+         // The descriptor set is rewritten whenever the buffers it names change,
+         // and switching between the resident planes and the mapped pair changes
+-        // them, so residency is part of the condition.
+-        if (!hadIn || !hadOut || !hadA || !hadB || resident != s.boundResident) {
++        // them, as do front/back swaps and resident frame resizes. Rebind every
++        // resident pass: capacity remaining sufficient does not mean the same
++        // VkBuffers still represent this stage's input and output.
++        if (resident || !hadIn || !hadOut || !hadA || !hadB || resident != s.boundResident) {
+             VkBuffer inBuf = resident ? c.frame.plane[c.frame.front].buf : s.in.buf;
+             VkBuffer outBuf = resident ? c.frame.plane[c.frame.front ^ 1u].buf : s.out.buf;
+             VkDeviceSize inCap = resident ? c.frame.plane[c.frame.front].cap : s.in.cap;
+@@ -3161,7 +3162,7 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
+             // The result is the new front. Nothing crosses the bus. MODE_MAX
+             // wrote no plane, so it must leave the front alone or the next pass
+             // would read the stale half.
+-            if (writes_plane && !in_place) c.frame.front ^= 1u;
++            if (writes_plane) c.frame.front ^= 1u;
+         } else if (writes_plane) {
+             const float* src = static_cast<const float*>(s.out.mapped);
+             if (r.dst_f64) {
+diff --git a/native-android/engine/spektra-core/src/main/cpp/tests/CMakeLists.txt b/native-android/engine/spektra-core/src/main/cpp/tests/CMakeLists.txt
+index dbdf041..5cbafc6 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/tests/CMakeLists.txt
++++ b/native-android/engine/spektra-core/src/main/cpp/tests/CMakeLists.txt
+@@ -67,6 +67,8 @@ target_include_directories(spektra_npy_lut_regression PRIVATE ..)
+ set(SPK_JSON_PROFILE_SOURCES
+     ../profiles/profile.cpp
+     ../runtime/print_digest.cpp
++    ../runtime/stages/autoexposure.cpp
++    ../runtime/stages/crop_resize.cpp
+     ../model/color_output.cpp
+     ../model/density_curves.cpp
+     ../model/gamut_compression.cpp
+diff --git a/native-android/engine/spektra-core/src/main/cpp/tests/test_json_profile.cpp b/native-android/engine/spektra-core/src/main/cpp/tests/test_json_profile.cpp
+index 3e9624d..4de1329 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/tests/test_json_profile.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/tests/test_json_profile.cpp
+@@ -349,12 +349,20 @@ int main(int argc, char** argv) {
+           "profile rejects one-over layer-curve rows");
+     bad = {};
+     bad.density_layer_layers = 2;
+-    check(rejects_profile(make_profile(bad)),
+-          "profile rejects one-under layer-curve layers");
++    check(!rejects_profile(make_profile(bad)),
++          "profile accepts supported two-layer curves");
+     bad = {};
+     bad.density_layer_layers = 4;
++    check(!rejects_profile(make_profile(bad)),
++          "profile accepts supported four-layer curves");
++    bad = {};
++    bad.density_layer_layers = 0;
+     check(rejects_profile(make_profile(bad)),
+-          "profile rejects one-over layer-curve layers");
++          "profile rejects non-empty tensor with zero layers");
++    bad = {};
++    bad.density_layer_layers = 9;
++    check(rejects_profile(make_profile(bad)),
++          "profile rejects layer count above eight");
+     bad = {};
+     bad.density_layer_channels = 2;
+     check(rejects_profile(make_profile(bad)),
+@@ -373,8 +381,8 @@ int main(int argc, char** argv) {
+           "profile rejects one-over spectral channels");
+     bad = {};
+     bad.include_midscale = false;
+-    check(rejects_profile(make_profile(bad)),
+-          "profile requires data.midscale_neutral_density");
++    check(!rejects_profile(make_profile(bad)),
++          "profile accepts omitted optional midscale neutral density");
+     bad = {};
+     bad.midscale_json = "{}";
+     check(rejects_profile(make_profile(bad)),
+diff --git a/native-android/tools/negpy/CMakeLists.txt b/native-android/tools/negpy/CMakeLists.txt
+index 377d79b..9fc1da4 100644
+--- a/native-android/tools/negpy/CMakeLists.txt
++++ b/native-android/tools/negpy/CMakeLists.txt
+@@ -35,6 +35,10 @@ if(NEGPY_VULKAN)
+     target_include_directories(scan_integrity_probe PRIVATE "${CORE}")
+     target_link_libraries(scan_integrity_probe PRIVATE scanner_oracle)
+     add_test(NAME export_gpu_slice_integrity COMMAND scan_integrity_probe "${CORE}/../assets/spektra")
++    add_executable(resident_chain_probe resident_chain_probe.cpp)
++    target_include_directories(resident_chain_probe PRIVATE "${CORE}")
++    target_link_libraries(resident_chain_probe PRIVATE scanner_oracle)
++    add_test(NAME gpu_resident_dependencies COMMAND resident_chain_probe)
+ endif()
+ foreach(PROBE noritsu_factory_probe audit_context_probe gpu_cancellation_probe)
+     add_executable(${PROBE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/native-upstream/${PROBE}.cpp")
+diff --git a/native-android/tools/negpy/resident_chain_probe.cpp b/native-android/tools/negpy/resident_chain_probe.cpp
+new file mode 100644
+index 0000000..d8c1dfc
+--- /dev/null
++++ b/native-android/tools/negpy/resident_chain_probe.cpp
+@@ -0,0 +1,50 @@
++// GPL-3.0-only. Check resident dependencies, not just isolated GPU operators.
++#include "gpu/vulkan_compute.h"
++#include <cmath>
++#include <iostream>
++#include <stdexcept>
++#include <vector>
++using namespace spk::gpu;
++static void check(bool value,const char* label) {
++    if(!value)throw std::runtime_error(label);
++    std::cout<<"PASS "<<label<<'\n';
++}
++int main() try {
++    check(available(),"real Vulkan is available");
++    for(auto shape:{std::pair<int,int>{128,96},{257,133},{63,97},{128,96}}) {
++        const auto [w,h]=shape;
++        std::vector<double> rgb(size_t(w)*h*3),blur(rgb.size()),expected(rgb.size()),output(rgb.size());
++        for(size_t i=0;i<rgb.size();i++){rgb[i]=.4+(i%197)/400.;blur[i]=.2+(i%83)/500.;}
++        for(int count:{1,2,3,4,7}) {
++            FrameDiagnostics frame;FilmingStageDiagnostics stage;
++            check(frame_open(rgb.data(),w,h,&frame),"open/resized resident frame");
++            const double correction[]={.01,.02,.03};
++            for(int n=0;n<count;n++)
++                check(subtract_per_channel(nullptr,nullptr,w,h,correction,&stage)&&stage.resident,"resident dependency is executed");
++            check(frame_close(output.data(),&frame),"read back latest resident output");
++            double worst=0;
++            for(size_t i=0;i<rgb.size();i++)worst=std::max(worst,std::abs(output[i]-(rgb[i]-count*correction[i%3])));
++            check(worst<2e-6,"all consecutive corrections survive ping-pong swaps");
++        }
++        for(bool unsharp:{false,true}) {
++            FrameDiagnostics frame;FilmingStageDiagnostics stage;
++            check(frame_open(rgb.data(),w,h,&frame),"reopen frame without reallocation");
++            const double correction[]={.01,.02,.03};
++            check(subtract_per_channel(nullptr,nullptr,w,h,correction,&stage),"correction before mix");
++            check(blend_mix(nullptr,blur.data(),nullptr,w,h,.7,unsharp,&stage)&&stage.resident,"resident mix/unsharp executes");
++            check(subtract_per_channel(nullptr,nullptr,w,h,correction,&stage),"correction after mix");
++            check(frame_close(output.data(),&frame),"close mixed frame");
++            double worst=0;
++            for(size_t i=0;i<rgb.size();i++){
++                const double a=rgb[i]-correction[i%3];
++                const double value=(unsharp?a+.7*(a-blur[i]):.3*a+.7*blur[i])-correction[i%3];
++                worst=std::max(worst,std::abs(output[i]-value));
++            }
++            check(worst<2e-6,"mix/unsharp preserves preceding and following operations");
++        }
++        FrameDiagnostics frame;
++        check(frame_open(rgb.data(),w,h,&frame),"frame for discard");
++        frame_discard();check(!frame_active(w,h),"discard retires resident state");
++    }
++    return 0;
++} catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+diff --git a/tests/native-upstream/CMakeLists.txt b/tests/native-upstream/CMakeLists.txt
+index 1e74cbf..2ef0d0d 100644
+--- a/tests/native-upstream/CMakeLists.txt
++++ b/tests/native-upstream/CMakeLists.txt
+@@ -348,6 +348,10 @@ add_test(NAME audit_meter COMMAND audit_context_probe meter "${SPK_ASSETS}")
+ add_test(NAME audit_roi COMMAND audit_context_probe roi "${SPK_ASSETS}")
+ add_test(NAME audit_transport_key COMMAND audit_context_probe transport warm "${CMAKE_CURRENT_BINARY_DIR}/audit-key.bin")
+ if(SPK_HOST_VULKAN)
++ add_executable(resident_chain_probe ../../native-android/tools/negpy/resident_chain_probe.cpp)
++ target_include_directories(resident_chain_probe PRIVATE ${ROOT})
++ target_link_libraries(resident_chain_probe PRIVATE spektra_host)
++ add_test(NAME gpu_resident_dependencies COMMAND resident_chain_probe)
+  add_test(NAME lab_acceleration_vulkan COMMAND lab_acceleration_probe "${SPK_ASSETS}" --gpu)
+  set_tests_properties(lab_acceleration_vulkan PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4" LABELS "vulkan;lab")
+  foreach(probe arctic_gpu_probe transport_gpu_probe filming_stage_gpu_probe)
+diff --git a/tests/native-upstream/scan_workstation_probe.cpp b/tests/native-upstream/scan_workstation_probe.cpp
+index 9928af2..ce26b64 100644
+--- a/tests/native-upstream/scan_workstation_probe.cpp
++++ b/tests/native-upstream/scan_workstation_probe.cpp
+@@ -49,6 +49,12 @@ int main(int argc,char**argv) try {
+  check(real!=render(realEdit),"real negative scan operator reaches the receiver");
+  check(render(realEdit)==render(realEdit,true),"real negative operator preview/export match");
+  renders+=4;
+- p.film_profile="fujifilm_velvia_100";check(render(R"({"outputModel":{"mode":"lab-scan"}})")==render(R"({"outputModel":{"mode":"lab-scan","contrast":2,"blackPoint":0.1,"whitePoint":0.5}})"),"slide bypass preserved");
++ // Since 9.83 slides retain positive spectral transmission AND expose generic
++ // scanner controls. Negative-only OEM profiles are bypassed, not these controls.
++ p.film_profile="fujifilm_velvia_100";
++ const auto slide=render(R"({"outputModel":{"mode":"lab-scan"}})");
++ const auto slideEdit=R"({"outputModel":{"mode":"lab-scan","contrast":2,"blackPoint":0.1,"whitePoint":0.5}})";
++ check(slide!=render(slideEdit),"slide scanner controls reach the positive receiver");
++ check(render(slideEdit)==render(slideEdit,true),"slide controls agree in preview and export");
+  std::cout<<"PASS "<<renders+2<<" actual scan operator renders\n";return 0;
+ }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
