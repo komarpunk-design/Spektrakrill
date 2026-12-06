@@ -2480,14 +2480,15 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
 
     // 1) Load the film profile.
     spk::Profile film;
-    std::unique_ptr<spk::Profile> nikon_nominal;
+    std::unique_ptr<spk::Profile> receiver_nominal;
     spk::NegativeSettings negative;
     std::unique_ptr<spk::NegativeConverter> converter;
     std::unique_ptr<spk::NegativeViewing> negative_viewing;
     try {
         film = load_engine_profile(eng, p->film_profile);
         const auto receiver_mode=spk::outputs::read_params(p->experimental_json).mode;
-        if(((receiver_mode=="nikon-scan"&&!film.monochrome)||spk::negpy::is_mode(receiver_mode))&&!film.is_positive())nikon_nominal=std::make_unique<spk::Profile>(film);
+        if(receiver_mode!="paper"&&receiver_mode!="negative"&&!film.is_positive())
+            receiver_nominal=std::make_unique<spk::Profile>(film);
         spk::prepare_experimental_profile(film, p->experimental_json, true, p->density_curve_gamma);
         negative=spk::negative_settings(p->experimental_json);
         if(!p->use_scanner_lut)negative.use_lut=false;
@@ -2868,7 +2869,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
         }
         spk::scan(film,sparams,density_cmy.data(),width,height,final_rgb->data());
     }
-    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
+    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, receiver_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
         spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
     else if(sparams.tone_curve.active) {
         for(int i=0;i<npix;i++)for(int c=0;c<3;c++)(*final_rgb)[i*3+c]=sparams.tone_curve.apply(c,(*final_rgb)[i*3+c]);

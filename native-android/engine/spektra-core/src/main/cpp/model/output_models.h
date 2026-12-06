@@ -171,7 +171,7 @@ struct PositiveScan {
 
 /** Read CMY densities through Fotufilm's 630/545/465 nm LED receiver, then invert
  * using its softplus scan curve. Calibration/timing is adapted to Spektrafilm. */
-inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
+inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double /* developed film gamma: not a receiver calibration */,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
  if(p.mode=="paper"||p.mode=="negative"||f.is_positive())return false;
  ScopedStage receiverTiming(STG_SCAN);
  int count=w*h,n=f.n_samples;if(n<1)return false;
@@ -189,6 +189,29 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
  auto read=[&](RGB d){RGB energy={0,0,0};for(int i=0;i<n;i++){if(bands[i][0]+bands[i][1]+bands[i][2]==0)continue;double od=f.base_density[i];for(int k=0;k<3;k++)od+=d[k]*f.channel_density[i*3+k];double light=std::pow(10.,-od);for(int c=0;c<3;c++)energy[c]+=bands[i][c]*light;}for(int c=0;c<3;c++)energy[c]=std::log10(std::max(energy[c]/std::max(sums[c],1e-12),1e-12));return energy;};
  const bool gpuRead=allowReceiverGpu&&receiver_gpu_integral(f,density,count,result,bands,sums);
  auto pixel_read=[&](int i){if(!gpuRead)return read(RGB{density[i*3],density[i*3+1],density[i*3+2]});RGB energy;for(int c=0;c<3;c++)energy[c]=std::log10(std::max(double(result[i*3+c]),1e-12));return energy;};
+ // Calibration describes the unedited stock, not the current developed frame.
+ // Gamma, chemistry and base edits are already present in density/f. Repeating
+ // them in the reference silently divides out film contrast and colour changes.
+ auto nominal_reference=[&](){
+  const Profile& anchor=nominal?*nominal:f;
+  std::vector<RGB> weights(anchor.n_samples);RGB norm{};
+  for(int i=0;i<anchor.n_samples;i++)for(int c=0;c<3;c++){
+   double v=std::exp(-.5*std::pow((anchor.wavelengths[i]-centers[c])/widths[c],2));
+   if(!std::isfinite(anchor.base_density[i])||!std::isfinite(anchor.channel_density[i*3])||!std::isfinite(anchor.channel_density[i*3+1])||!std::isfinite(anchor.channel_density[i*3+2]))v=0;
+   weights[i][c]=v;norm[c]+=v;
+  }
+  std::array<RGB,3> references{};const double exposure[]={0,-.15,.15};
+  for(int j=0;j<3;j++){
+   RGB d{};for(int c=0;c<3;c++)d[c]=density_at(anchor,exposure[j],c,1);
+   for(int i=0;i<anchor.n_samples;i++){
+    if(weights[i][0]+weights[i][1]+weights[i][2]==0)continue;
+    double od=anchor.base_density[i];for(int c=0;c<3;c++)od+=d[c]*anchor.channel_density[i*3+c];
+    const double light=std::pow(10.,-od);for(int c=0;c<3;c++)references[j][c]+=weights[i][c]*light;
+   }
+   for(int c=0;c<3;c++)references[j][c]=std::log10(std::max(references[j][c]/std::max(norm[c],1e-12),1e-12));
+  }
+  return references;
+ };
  const bool useNikon=p.mode=="nikon-scan"&&!f.monochrome;
  const bool useJob=useNoritsu&&p.jobEnabled;
  if(useNikon){
@@ -219,8 +242,8 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){auto value=pixel_read(i);for(int c=0;c<3;c++)result[i*3+c]=noritsu::density_code(c,value[c]);}});
   if(p.jobNormalize) {
    const auto target=noritsu::input::calibrate(*p.job);
-   RGB middle,lower,upper;for(int c=0;c<3;c++){middle[c]=density_at(f,0,c,gamma);lower[c]=density_at(f,-.15,c,gamma);upper[c]=density_at(f,.15,c,gamma);}
-   auto reference=read(middle),low=read(lower),high=read(upper);
+   const auto anchors=nominal_reference();
+   auto reference=anchors[0],low=anchors[1],high=anchors[2];
    RGB inputSlope;for(int c=0;c<3;c++){reference[c]=noritsu::density_code(c,reference[c]);inputSlope[c]=std::max(1.,std::abs(noritsu::density_code(c,high[c])-noritsu::density_code(c,low[c]))/.3);if(!std::isfinite(inputSlope[c]))throw std::runtime_error("Noritsu: invalid film reference");}
    parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++)for(int c=0;c<3;c++)result[i*3+c]=float(target.middle[c]+(result[i*3+c]-reference[c])*target.slope[c]/inputSlope[c]);});
   }
@@ -228,7 +251,7 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
   const noritsu::Operator op(p.noritsu);const bool active=p.noritsu.active();
   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){RGB value;for(int c=0;c<3;c++)value[c]=result[i*3+c]*std::pow(2.,p.exposure)*std::pow(10.,-p.keys[c]*.5);if(active)value=op.apply(value);value=operator_tone(value,p);for(int c=0;c<3;c++)result[i*3+c]=value[c];}});
  }else{
- RGB mid,lo,hi;for(int c=0;c<3;c++){mid[c]=density_at(f,0,c,gamma);lo[c]=density_at(f,-.15,c,gamma);hi[c]=density_at(f,.15,c,gamma);}auto ref=read(mid),low=read(lo),high=read(hi);
+ const auto anchors=nominal_reference();auto ref=anchors[0],low=anchors[1],high=anchors[2];
  if(useNoritsu)for(int c=0;c<3;c++){ref[c]=noritsu::density_code(c,ref[c]);low[c]=noritsu::density_code(c,low[c]);high[c]=noritsu::density_code(c,high[c]);}
  RGB slopes;for(int c=0;c<3;c++)slopes[c]=std::max(useNoritsu?1.:.05,std::abs((high[c]-low[c])/.3));
  parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){auto value=pixel_read(i);for(int c=0;c<3;c++)result[i*3+c]=useNoritsu?(noritsu::density_code(c,value[c])-ref[c])/slopes[c]:(ref[c]-value[c])/slopes[c];}});

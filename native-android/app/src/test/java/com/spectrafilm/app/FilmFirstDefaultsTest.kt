@@ -51,4 +51,22 @@ class FilmFirstDefaultsTest {
   val target=ParamsState();target.applyFilmFirstDefaults(ctx,"kodak_portra_400",fresh=true);Presets.decode(recipe,target)
   assertEquals(old.toParams(),target.toParams());assertEquals("",target.labJson)
  }
+ @Test fun scannerSelectionPreservesSelectedStockAndManualFilmCharacter(){
+  for(id in listOf("kodak_portra_400","kodak_gold_200","exp_kodak_portra_400","negs_harman_phoenix_200","negs_ilford_hp5_plus_6p5min","fujifilm_velvia_100")){
+   val s=ParamsState();s.applyFilmFirstDefaults(ctx,id,fresh=true)
+   s.filmGammaFactor=1.6f;s.exposureCompensationEv=.75f
+   s.setLab("filmBaseActive",true);s.setLab("filmBaseCyan",1.4)
+   s.setLab("filmChemistry",true);s.setLab("filmRed",1.2)
+   val original=s.toParams()
+   for(mode in SCAN_RECEIVER_MODES){
+    s.chooseScanReceiver(mode);val p=s.toParams()
+    assertEquals(id,p.filmProfile);assertEquals(original.filmRender,p.filmRender)
+    assertEquals(original.camera,p.camera);assertTrue(p.io.scanFilm)
+    assertEquals(1.4f,s.labNumber("filmBaseCyan"),0f);assertEquals(1.2f,s.labNumber("filmRed"),0f)
+    val restored=ParamsState();Presets.decode(Presets.encode(s),restored)
+    assertEquals(p,restored.toParams())
+   }
+  }
+ }
+
 }
