@@ -1,0 +1,972 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index 25990cf..1316f4f 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 153
+-        versionName = "9.83"
++        versionCode = 154
++        versionName = "9.84"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/ExportImageIntegrityTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/ExportImageIntegrityTest.kt
+new file mode 100644
+index 0000000..3c33b3f
+--- /dev/null
++++ b/native-android/app/src/test/java/com/spectrafilm/app/ExportImageIntegrityTest.kt
+@@ -0,0 +1,100 @@
++package com.spectrafilm.app
++
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import com.spectrafilm.engine.ColorSpace
++import com.spectrafilm.engine.SimResult
++import java.io.ByteArrayOutputStream
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
++import org.json.JSONObject
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import kotlin.math.abs
++import kotlin.math.roundToInt
++
++/** Real Skia encode/decode, after the production grade, pack, payload and resize. */
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [35])
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class ExportImageIntegrityTest {
++    private fun preset(): ParamsState = ParamsState().also { state ->
++        val text = requireNotNull(javaClass.getResourceAsStream("/slide-export-preset.json"))
++            .bufferedReader().use { it.readText() }
++        Presets.decode(Presets.parseImportJson(text), state)
++    }
++
++    @Test fun importedSlidePresetKeepsItsActualEngineDependencies() {
++        val state = preset()
++        val params = state.toParams()
++        assertEquals("fujifilm_provia_100f", params.filmProfile)
++        assertTrue("Frontier bypasses paper even when stored scanFilm is false", params.io.scanFilm)
++        val lab = JSONObject(params.experimentalJson)
++        assertEquals("arctic2026beta04", lab.getString("spectralMethod"))
++        assertTrue(lab.getBoolean("grainRms"))
++        assertTrue(lab.getBoolean("dirLangmuir"))
++        assertEquals("layered", lab.getJSONObject("layeredTransport").getString("model"))
++        assertFalse("dormant Noritsu job must not be sent to Frontier", lab.has("noritsuJobId"))
++        assertEquals(25f, state.saturation, 0f)
++        assertEquals(25f, state.vibrance, 0f)
++    }
++
++    @Test fun savedFilesKeepEveryRowAfterMultiBandPackingAndPayloadRestore() {
++        // Odd width, more than four display-pack bands, non-constant row and
++        // column markers. No source pixels are black, so a missing tail fails.
++        val width = 1351
++        val height = 1009
++        val data = ByteBuffer.allocateDirect(width * height * 12).order(ByteOrder.nativeOrder())
++        val floats = data.asFloatBuffer()
++        for (y in 0 until height) for (x in 0 until width) {
++            val v = .1f + .6f * y / (height - 1) + .15f * x / (width - 1)
++            repeat(3) { floats.put(v) }
++        }
++        val state = preset()
++        val root = java.nio.file.Files.createTempDirectory("export-integrity").toFile()
++        val store = RenderPayloadCache(root, "test", allocate = { size ->
++            OwnedPayload(ByteBuffer.allocateDirect(size.toInt()).order(ByteOrder.nativeOrder())) {}
++        }, log = { _, _ -> })
++        try {
++            SimResult.fromExternalBuffer(data, width, height, ColorSpace.SRGB) {}.use { result ->
++                assertTrue(store.put("slide", result))
++            }
++            requireNotNull(store.get("slide")).use { result ->
++                val bitmap = simResultToBitmapGraded(
++                    result, true, state.saturation, state.vibrance, state.gamutCompress,
++                )
++                try {
++                    val resized = scaleBitmapToLongEdge(bitmap, 1025)
++                    try {
++                        for (format in listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.JPEG)) {
++                            val bytes = ByteArrayOutputStream().use { output ->
++                                assertTrue(resized.compress(format, 98, output))
++                                output.toByteArray()
++                            }
++                            val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
++                            try {
++                                assertEquals(resized.width, decoded.width)
++                                assertEquals(resized.height, decoded.height)
++                                // All rows, both edges and centre: detects a shifted image,
++                                // wrapped top stripe, lost tail or swapped RGB channels.
++                                for (y in 0 until decoded.height) for (x in listOf(0, decoded.width/2, decoded.width-1)) {
++                                    val expected = ((.1 + .6 * y / (decoded.height-1) +
++                                        .15 * x / (decoded.width-1)) * 255).roundToInt()
++                                    val pixel = decoded.getPixel(x,y)
++                                    for (shift in listOf(16,8,0)) assertTrue(
++                                        "$format row=$y col=$x channel=$shift expected=$expected pixel=$pixel",
++                                        abs(((pixel ushr shift) and 255) - expected) <= 3,
++                                    )
++                                }
++                            } finally { decoded.recycle() }
++                        }
++                    } finally { if (resized !== bitmap) resized.recycle() }
++                } finally { bitmap.recycle() }
++            }
++        } finally { root.deleteRecursively() }
++    }
++}
+diff --git a/native-android/app/src/test/resources/slide-export-preset.json b/native-android/app/src/test/resources/slide-export-preset.json
+new file mode 100644
+index 0000000..e7666ba
+--- /dev/null
++++ b/native-android/app/src/test/resources/slide-export-preset.json
+@@ -0,0 +1,310 @@
++{
++  "spektrafilmLab": {
++    "spectralMethod": "arctic2026beta04",
++    "noritsuJobId": "ls600-g0t1-neutral-v1",
++    "outputModel": {
++      "mode": "negpy-frontier",
++      "noritsuJobEnabled": true,
++      "noritsuLocalContrast": true,
++      "noritsuFilmSharp": true,
++      "noritsuHueSat": true,
++      "noritsuJobNormalize": true
++    },
++    "grainRms": true,
++    "grainRmsRed": 8,
++    "grainRmsGreen": 8,
++    "grainRmsBlue": 8,
++    "grainFloorRed": 0.03,
++    "grainFloorGreen": 0.03,
++    "grainFloorBlue": 0.03,
++    "grainUniformityRed": 0.97,
++    "grainUniformityGreen": 0.97,
++    "grainUniformityBlue": 0.97,
++    "grainScaleFast": 1,
++    "grainScaleMid": 0.4,
++    "grainScaleSlow": 0.25,
++    "grainUsmSigma": 0.7,
++    "grainUsmAmount": 1.5,
++    "dirLangmuir": true,
++    "dirDonorRed": 1,
++    "dirDonorGreen": 1,
++    "dirDonorBlue": 1,
++    "dirReceiverRed": 1,
++    "dirReceiverGreen": 1,
++    "dirReceiverBlue": 1,
++    "dirTailUm": 200,
++    "dirTailWeight": 0.03,
++    "layeredTransport": {
++      "model": "layered"
++    }
++  },
++  "schema": "org.spektrafilm.preset",
++  "version": 2,
++  "filmProfile": "fujifilm_provia_100f",
++  "printProfile": "kodak_portra_endura",
++  "input": {
++    "inputColorSpace": "ProPhoto RGB",
++    "inputCctfDecoding": false,
++    "spectralUpsampling": "HANATOS2025",
++    "adaptationWindow": true,
++    "adaptationSurface": false,
++    "spectralGaussianBlur": 0,
++    "filterUv": [
++      0,
++      410,
++      8
++    ],
++    "filterIr": [
++      0,
++      675,
++      15
++    ],
++    "upscaleFactor": 1,
++    "crop": false,
++    "cropCenter": [
++      0.5,
++      0.5
++    ],
++    "cropSize": [
++      0.10000000149011612,
++      0.10000000149011612
++    ],
++    "straighten": 0
++  },
++  "raw": {
++    "whiteBalance": "CUSTOM",
++    "temperature": 5500,
++    "tint": 1,
++    "hotPixels": false,
++    "chromaNoise": 0
++  },
++  "creativeWb": {
++    "temp": 0,
++    "tint": 0,
++    "balanceToFilmStock": true
++  },
++  "grade": {
++    "contrast": 0,
++    "saturation": 25,
++    "vibrance": 25,
++    "gamutCompress": 0
++  },
++  "masks": {
++    "schema": "org.spektrafilm.mask-set",
++    "version": 1,
++    "adjustments": []
++  },
++  "camera": {
++    "exposureCompensationEv": 0,
++    "autoExposure": true,
++    "autoExposureMethod": "center_weighted",
++    "filmFormatMm": 24,
++    "lensBlurUm": 0.30000001192092896,
++    "diffusion": {
++      "active": false,
++      "family": "black_pro_mist",
++      "strength": 0.5,
++      "spatialScale": 1,
++      "haloWarmth": 0,
++      "coreIntensity": 1,
++      "coreSize": 1,
++      "haloIntensity": 1,
++      "haloSize": 1,
++      "bloomIntensity": 1,
++      "bloomSize": 1
++    },
++    "sceneLatitude": {
++      "active": false,
++      "highlightKnee": 1,
++      "highlightRoom": 2.5,
++      "shadowKnee": -2,
++      "shadowRoom": 0,
++      "rolloff": 2,
++      "maxLift": 4
++    },
++    "dateStamp": {
++      "active": false,
++      "text": "",
++      "corner": 0,
++      "height": 0.04500000178813934,
++      "margin": 0.05000000074505806,
++      "exposureEv": 2.5,
++      "color": [
++        1,
++        0.18000000715255737,
++        0
++      ]
++    }
++  },
++  "enlarger": {
++    "illuminant": "TH-KG3",
++    "printExposure": 1,
++    "printExposureCompensation": true,
++    "yFilterShift": 0,
++    "mFilterShift": 0,
++    "lensBlur": 0,
++    "diffusion": {
++      "active": false,
++      "family": "black_pro_mist",
++      "strength": 0.5,
++      "spatialScale": 1,
++      "haloWarmth": 0,
++      "coreIntensity": 1,
++      "coreSize": 1,
++      "haloIntensity": 1,
++      "haloSize": 1,
++      "bloomIntensity": 1,
++      "bloomSize": 1
++    },
++    "preflashExposure": 0,
++    "preflashYFilterShift": 0,
++    "preflashMFilterShift": 0,
++    "paperGrade": "2"
++  },
++  "scanner": {
++    "lensBlur": 0.30000001192092896,
++    "whiteCorrection": false,
++    "whiteLevel": 0.9800000190734863,
++    "blackCorrection": false,
++    "blackLevel": 0.009999999776482582,
++    "unsharpMask": [
++      0.699999988079071,
++      0.699999988079071
++    ]
++  },
++  "output": {
++    "outputColorSpace": "SRGB",
++    "savingCctfEncoding": true,
++    "outputGamutCompress": "OKLRAB",
++    "inputGamutCompress": "XY",
++    "scanFilm": false
++  },
++  "grain": {
++    "active": true,
++    "sublayersActive": true,
++    "particleAreaUm2": 0.20000000298023224,
++    "particleScale": [
++      0.800000011920929,
++      1,
++      2
++    ],
++    "particleScaleLayers": [
++      2.5,
++      1,
++      0.5
++    ],
++    "densityMin": [
++      0.07000000029802322,
++      0.07999999821186066,
++      0.11999999731779099
++    ],
++    "uniformity": [
++      0.9700000286102295,
++      0.9700000286102295,
++      0.9900000095367432
++    ],
++    "blur": 0.8899999856948853,
++    "blurDyeCloudsUm": 2,
++    "microStructure": [
++      0.20000000298023224,
++      30
++    ],
++    "nSubLayers": 1
++  },
++  "halation": {
++    "active": true,
++    "scatterAmount": 1,
++    "scatterSpatialScale": 1,
++    "halationAmount": 1,
++    "halationSpatialScale": 1,
++    "boostEv": 0,
++    "protectEv": 4,
++    "boostRange": 0.30000001192092896,
++    "scatterCoreUm": [
++      2.200000047683716,
++      2,
++      1.600000023841858
++    ],
++    "scatterTailUm": [
++      9.300000190734863,
++      9.699999809265137,
++      9.100000381469727
++    ],
++    "scatterTailWeightPct": [
++      78,
++      65,
++      67
++    ],
++    "halationStrengthPct": [
++      5,
++      1.5,
++      0
++    ],
++    "firstSigmaUm": [
++      65,
++      65,
++      65
++    ],
++    "nBounces": 3,
++    "bounceDecay": 0.5,
++    "renormalize": true
++  },
++  "couplers": {
++    "active": true,
++    "amount": 1,
++    "inhibitionSamelayer": 1,
++    "inhibitionInterlayer": 1,
++    "gammaSamelayer": [
++      0.2786000072956085,
++      0.1256999969482422,
++      0.3479999899864197
++    ],
++    "gammaRtoGb": [
++      0.14480000734329224,
++      0.20029999315738678
++    ],
++    "gammaGtoRb": [
++      0.051600001752376556,
++      0.125
++    ],
++    "gammaBtoRg": [
++      0.05180000141263008,
++      0.30889999866485596
++    ],
++    "diffusionSizeUm": 20,
++    "diffusionTailUm": 200,
++    "diffusionTailWeight": 0.05999999865889549
++  },
++  "glare": {
++    "active": true,
++    "percent": 0.029999999329447746,
++    "roughness": 0.699999988079071,
++    "blur": 0.5
++  },
++  "contrastMask": {
++    "active": false,
++    "highlights": 1,
++    "shadows": 0.5,
++    "core": 0.25,
++    "scale": 0.029999999329447746
++  },
++  "experimental": {
++    "filmGammaFactor": 1,
++    "printGammaFactor": 1,
++    "morphActive": false,
++    "morphGammaFactor": 1,
++    "morphGammaFactorFast": 1,
++    "morphGammaFactorSlow": 1,
++    "morphGammaFactorRed": 1,
++    "morphGammaFactorGreen": 1,
++    "morphGammaFactorBlue": 1,
++    "morphDeveloperExhaustion": 0
++  },
++  "toneCurve": {
++    "active": false,
++    "master": [],
++    "red": [],
++    "green": [],
++    "blue": []
++  }
++}
+\ No newline at end of file
+diff --git a/native-android/docs/EXPORT_INTEGRITY_984.md b/native-android/docs/EXPORT_INTEGRITY_984.md
+new file mode 100644
+index 0000000..bf0aaa8
+--- /dev/null
++++ b/native-android/docs/EXPORT_INTEGRITY_984.md
+@@ -0,0 +1,36 @@
++# Spektrafilm Lab 9.84 — контроль целостности экспорта
++
++Проверен сценарий пользователя: слайд Provia 100F, Arctic, RMS-зерно, Langmuir, Layered Transport, входной XY и выходной OKLRAB, оптика сканера 0.3/0.7 и насыщенность/красочность 25/25.
++
++## Что подтверждено и исправлено
++
++GPU сканирования ранее проходил только начальную проверку на маленькой решётке. Реальные полосы большого экспорта отдельно не сверялись с CPU. Успешный Vulkan submit/readback сам по себе не подтверждает правильность изображения.
++
++Теперь границы и середина каждого блока из 4096 пикселей сверяются с независимым CPU-расчётом того же 81-канального спектрального интеграла. Перед dispatch контрольные выходные значения заменяются NaN: пропущенная запись больше не может пройти как старая картинка из переиспользованного буфера. В HDR сохраняется относительный допуск, значения не подрезаются для прохождения проверки.
++
++Отдельно проверяются реальные данные FIR-размытия GPU сканера (штатный диапазон менее 3 px) до копирования во входной буфер. Контроль учитывает исходное изображение, обе оси Gaussian и reflect-границы. При отказе исходная плоскость остаётся доступной CPU-фильтру.
++
++При повреждённой GPU-полосе отбрасывается весь ускоренный scan-результат, включая уже скопированные предыдущие полосы. Исправлен также переход: после такого отказа не запускается второй GPU scan-путь. Спектральное сканирование, gamut и оптика этого кадра пересчитываются на CPU. Следующий корректный кадр может снова использовать GPU. Не требуется отключать эффекты или менять пресет.
++
++Математика плёнки, плотности, гамма, контраст, LUT и профили сканеров не менялись. Noritsu OEM-код не изменялся. Номер сборки обновлён, поэтому старые закэшированные экспорты и pre-render payload предыдущей версии не принимаются за новый результат.
++
++## Фактические проверки
++
++- 186 Android/JVM-тестов: 0 ошибок, пропусков и падений.
++- Новый тест импортирует именно присланный JSON и проверяет эффективную scan-маршрутизацию, Arctic/RMS/Langmuir/Layered Transport и исключение неактивных данных Noritsu.
++- Robolectric с настоящим native Skia: после grade, записи/восстановления pre-render payload, упаковки более четырёх полос, уменьшения и encode/decode JPEG/PNG проверены все строки изображения с независимыми маркерами строк/столбцов. Неизменные данные обрабатываются без потери хвоста и сдвига.
++- 7/7 нативных CTest: настоящий Vulkan Mesa Lavapipe, отмена, сканирование слайда, Noritsu и новая проверка целостности.
++- В тестовой host-сборке намеренно повреждаются первая и последняя реальные GPU-полосы. Промышленный C API возвращает побитно тот же полный кадр, что CPU-эталон; проверены fused и linear-пути, включая gamut, blur и unsharp. После отказа GPU успешно возобновляется на следующем кадре.
++- Проверены искусственные чёрные верхние/нижние полосы, сдвинутые строки, повреждённый цвет и незаписанные canary-значения. Контроль их отклоняет.
++- Реальные GPU FIR-фильтры 0.3, 0.7 и 2.9 px прошли независимую проверку.
++- Полный native-рендер 6200×4200, 26.04 Мп, с существенными native-параметрами пользовательского пресета: все 78 120 000 float32-значений побитно совпали с сохранённым корректным GPU-результатом 9.83. Цвет и тональность исправных результатов не изменяются.
++- 153 проверки против оригинального NegPy прошли; 12 Noritsu-результатов побитно совпали с эталоном до изменений.
++- Сборка без Vulkan компилируется. APK Android ARM64 собран; тестовый переключатель повреждения GPU в него не включён.
++
++## Границы выводов
++
++Именно повреждение кадра на телефоне пользователя не воспроизведено; конкретная первопричина его полос пока не доказана. Новая версия устраняет подтверждённый пробел проверки и безопасного отката для такого класса повреждений GPU. Это не заявление, что аппаратный сбой пользователя воспроизведён или уже подтверждённо исчез.
++
++Mesa Lavapipe — программный Vulkan на сервере, не мобильный GPU. Robolectric native Skia — проверка кода сохранения, не запуск APK на телефоне. Контроль спектральных/FIR-пикселей выборочный, не полный повтор каждого вычисления на CPU. Исследовательский IIR-override GPU не расширялся и не включался. Полный native-тест и Android-проверка сохранения выполнялись раздельно; исходный RAW пользователя в тестах не использовался.
++
++Если полосы остаются, нужна диагностика фактического Android-экспорта с номером версии, форматом файла и логом этапов. Изображения и параметры автоматически никуда не отправляются.
+diff --git a/native-android/engine/spektra-core/src/main/cpp/gpu/blur_integrity.h b/native-android/engine/spektra-core/src/main/cpp/gpu/blur_integrity.h
+new file mode 100644
+index 0000000..0a13b6d
+--- /dev/null
++++ b/native-android/engine/spektra-core/src/main/cpp/gpu/blur_integrity.h
+@@ -0,0 +1,50 @@
++// GPL-3.0-only. Reference samples for the shipping (<3 px) GPU Gaussian blur.
++#pragma once
++#include "gpu/scan_integrity.h"
++#include <array>
++
++namespace spk::gpu::blur_integrity {
++inline int reflect(int p, int n) {
++    const int period=2*n;
++    p%=period;if(p<0)p+=period;
++    return p<n?p:period-1-p;
++}
++template<class Input, class Output>
++bool matches(const Input* input, const Output* output, int width, int height,
++             const double sigma[3]) {
++    if(!input||!output||!sigma||width<=0||height<=0)return false;
++    std::array<std::array<double,19>,3> weights{};
++    int radius[3];
++    for(int c=0;c<3;c++) {
++        // The shipping GPU wrapper refuses IIR sigmas already. Leave its
++        // explicit research override unchanged; this reference is FIR only.
++        if(sigma[c]>=3.)return true;
++        if(!std::isfinite(sigma[c])||sigma[c]<=0)return false;
++        radius[c]=int(3.*sigma[c]+.5);
++        double sum=0;
++        for(int k=-radius[c];k<=radius[c];k++) {
++            const double v=std::exp(-.5*k*k/(sigma[c]*sigma[c]));
++            weights[c][k+radius[c]]=v;sum+=v;
++        }
++        for(int k=0;k<=2*radius[c];k++)weights[c][k]/=sum;
++    }
++    bool ok=true;
++    scan_integrity::samples(uint32_t(width)*uint32_t(height),[&](uint32_t pixel) {
++        if(!ok)return;
++        const int x=pixel%width,y=pixel/width;
++        for(int c=0;c<3;c++) {
++            double expected=0;
++            for(int dy=-radius[c];dy<=radius[c];dy++) {
++                double row=0;
++                for(int dx=-radius[c];dx<=radius[c];dx++)
++                    row+=double(input[(size_t(reflect(y+dy,height))*width+reflect(x+dx,width))*3+c])*weights[c][dx+radius[c]];
++                expected+=row*weights[c][dy+radius[c]];
++            }
++            const double actual=output[size_t(pixel)*3+c];
++            if(!std::isfinite(actual)||!std::isfinite(expected)||
++               std::abs(actual-expected)>1e-4*std::max(1.,std::abs(expected)))ok=false;
++        }
++    });
++    return ok;
++}
++}
+diff --git a/native-android/engine/spektra-core/src/main/cpp/gpu/scan_integrity.h b/native-android/engine/spektra-core/src/main/cpp/gpu/scan_integrity.h
+new file mode 100644
+index 0000000..c9ce00a
+--- /dev/null
++++ b/native-android/engine/spektra-core/src/main/cpp/gpu/scan_integrity.h
+@@ -0,0 +1,67 @@
++// GPL-3.0-only. Validate real spectral scan slices before publishing GPU pixels.
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <limits>
++
++namespace spk::gpu::scan_integrity {
++// Cover both ends of every small block, including short final slices. A start-up
++// lattice alone cannot detect stale buffers, incomplete dispatch or shifted rows
++// in the much larger export. This checks samples, not every spectral integral.
++template<class Visit> inline void samples(uint32_t count, Visit visit) {
++    constexpr uint32_t block = 4096;
++    for (uint32_t start = 0; start < count; start += block) {
++        const uint32_t end = std::min(count, start + block) - 1;
++        visit(start);
++        if (end != start) visit(end);
++        if (end > start + 1) visit(start + (end - start) / 2);
++    }
++}
++inline void poison(float* output, uint32_t count) {
++    samples(count, [&](uint32_t pixel) {
++        for (int c = 0; c < 3; ++c)
++            output[size_t(pixel) * 3 + c] = std::numeric_limits<float>::quiet_NaN();
++    });
++}
++inline void reference(const float* density, const float* dye, const float* icmf,
++                      const float* matrix, bool encoded, double out[3]) {
++    double xyz[3] = {};
++    double d[3];
++    for (int c = 0; c < 3; ++c)
++        d[c] = std::isfinite(density[c]) ? double(density[c]) : 1e4;
++    for (int b = 0; b < 81; ++b) {
++        const double trans = std::pow(10., -(d[0] * dye[b*3] +
++            d[1] * dye[b*3+1] + d[2] * dye[b*3+2]));
++        for (int c = 0; c < 3; ++c) xyz[c] += trans * icmf[b*3+c];
++    }
++    for (int c = 0; c < 3; ++c) {
++        double v = matrix[c*3] * xyz[0] + matrix[c*3+1] * xyz[1] + matrix[c*3+2] * xyz[2];
++        if (encoded) {
++            v = v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1./2.4) - .055;
++            v = std::clamp(v, 0., 1.);
++        }
++        out[c] = v;
++    }
++}
++inline bool matches(const float* density, const float* output, uint32_t count,
++                    const float* dye, const float* icmf, const float* matrix, bool encoded) {
++    if (!density || !output || !count || !dye || !icmf || !matrix) return false;
++    bool ok = true;
++    samples(count, [&](uint32_t pixel) {
++        if (!ok) return;
++        double expected[3];
++        reference(density + size_t(pixel)*3, dye, icmf, matrix, encoded, expected);
++        for (int c = 0; c < 3; ++c) {
++            const double actual = output[size_t(pixel)*3+c];
++            // Same numerical class as the existing start-up check. Linear
++            // highlights retain relative headroom; nothing is clipped to pass.
++            const double tolerance = 1e-4 * std::max(1., std::abs(expected[c]));
++            if (!std::isfinite(actual) || !std::isfinite(expected[c]) ||
++                std::abs(actual - expected[c]) > tolerance) ok = false;
++        }
++    });
++    return ok;
++}
++} // namespace spk::gpu::scan_integrity
+diff --git a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
+index 1d6cde7..1a8a643 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.cpp
+@@ -88,8 +88,8 @@ bool available() { return false; }
+ bool release_resources() { return false; }
+ bool low_priority_queue() { return false; }
+ bool cctf_encode_srgb(float*, size_t) { return false; }
+-bool scan_spectral(const float*, float*, uint32_t, const float*, const float*, const float*) { return false; }
+-bool scan_spectral_linear(const float*, float*, uint32_t, const float*, const float*, const float*) { return false; }
++bool scan_spectral(const float*, float*, uint32_t, const float*, const float*, const float*, bool* failed) { if(failed)*failed=false;return false; }
++bool scan_spectral_linear(const float*, float*, uint32_t, const float*, const float*, const float*, bool* failed) { if(failed)*failed=false;return false; }
+ bool contrast_mask_gain(const float*, float*, uint32_t, const float*, const float*,
+                         const ContrastMaskGainParams&) { return false; }
+ uint64_t scoped_reclaim_count() { return 0; }
+@@ -203,12 +203,19 @@ bool halation_scatter(const HalationScatterRequest&, double*,
+ #include "gpu/printing_spv.h"
+ #include "gpu/scan_spectral_chain_spv.h"
+ #include "gpu/scan_spectral_lin_spv.h"
++#include "gpu/scan_integrity.h"
++#include "gpu/blur_integrity.h"
+ #include "gpu/scan_spectral_spv.h"
+ #include "gpu/negpy_scanner_spv.h"
+ 
+ namespace spk::gpu {
+ namespace {
+ 
++#if defined(SPK_TEST_GPU_SCAN_FAULTS)
++// Host qualification only. Android's CMake never defines this macro.
++std::atomic<int> scan_fault_slice{-1};
++#endif
++
+ // Cancellation never abandons a pending submission. Poll on the owning thread,
+ // wait for completion, reset the fence, then unwind before readback or another submit.
+ VkResult wait_render_fence(VkDevice device, const VkFence* fence) {
+@@ -1891,7 +1898,9 @@ bool cctf_encode_srgb(float* data, size_t n) {
+ // Shared dispatch body for the two scan kernels (mutex held by the callers).
+ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t spvBytes,
+                           const float* cmy, float* rgb, uint32_t npix,
+-                          const float* dye, const float* icmf, const float* xyz2rgb) {
++                          const float* dye, const float* icmf, const float* xyz2rgb,
++                          bool* integrity_failed) {
++    if (integrity_failed) *integrity_failed = false;
+     if (!c.ok || !cmy || !rgb || npix == 0 || !dye || !icmf || !xyz2rgb) return false;
+     const int NB = 81;
+     const VkDeviceSize tblBytes = static_cast<VkDeviceSize>(NB) * 3u * sizeof(float);
+@@ -1981,6 +1990,10 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
+                             std::chrono::steady_clock::now() - t_guard).count();
+             bytes_up += static_cast<uint64_t>(ncomp) * sizeof(float);
+ 
++            // A skipped invocation must not look like a valid pixel left by a
++            // preceding preview/slice. Poison only the validation samples.
++            scan_integrity::poison(static_cast<float*>(s.out.mapped), n);
++
+             // Record + submit. The command buffer is reused; each slice's fence
+             // is waited before the buffer is reset again.
+             const auto t_gpu = std::chrono::steady_clock::now();
+@@ -2004,6 +2017,30 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
+             gpu_ms += std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - t_gpu).count();
+ 
++            const auto t_check = std::chrono::steady_clock::now();
++#if defined(SPK_TEST_GPU_SCAN_FAULTS)
++            if (scan_fault_slice.load() == int(base / MAX_SLICE)) {
++                scan_fault_slice.store(-1);
++                // Simulate an incomplete final GPU stripe after earlier slices
++                // have already been read, the failure a tiny self-test misses.
++                auto* damaged = static_cast<float*>(s.out.mapped);
++                std::fill(damaged, damaged + ncomp, 0.f);
++            }
++#endif
++            const bool valid_slice = scan_integrity::matches(
++                src, static_cast<const float*>(s.out.mapped), n,
++                dye, icmf, xyz2rgb, &s == &c.scanFused);
++            guard_ms += std::chrono::duration<double, std::milli>(
++                std::chrono::steady_clock::now() - t_check).count();
++            if (!valid_slice) {
++                // Returning false discards the ENTIRE accelerated scan. The
++                // caller overwrites all pixels on CPU, including earlier slices.
++                stage_timing_note_operator(STG_SCAN, false, "slice-integrity");
++                if (integrity_failed) *integrity_failed = true;
++                slice_ok = false;
++                break;
++            }
++
+             // Read this slice back (persistently mapped, HOST_COHERENT).
+             const auto t_back = std::chrono::steady_clock::now();
+             {
+@@ -2031,19 +2068,25 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
+ }
+ 
+ bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
+-                   const float* dye, const float* icmf, const float* xyz2rgb) {
++                   const float* dye, const float* icmf, const float* xyz2rgb,
++                   bool* integrity_failed) {
+     std::lock_guard<GpuMutex> lk(gpu_mutex());
+     Ctx& c = ctx();
+     return dispatch_scan(c, c.scanFused, kScanSpectralSpv, sizeof(kScanSpectralSpv),
+-                         cmy, rgb, npix, dye, icmf, xyz2rgb);
++                         cmy, rgb, npix, dye, icmf, xyz2rgb, integrity_failed);
+ }
+ 
++#if defined(SPK_TEST_GPU_SCAN_FAULTS)
++extern "C" void spk_test_damage_gpu_scan_slice(int slice) { scan_fault_slice.store(slice); }
++#endif
++
+ bool scan_spectral_linear(const float* cmy, float* rgb, uint32_t npix,
+-                          const float* dye, const float* icmf, const float* xyz2rgb) {
++                          const float* dye, const float* icmf, const float* xyz2rgb,
++                          bool* integrity_failed) {
+     std::lock_guard<GpuMutex> lk(gpu_mutex());
+     Ctx& c = ctx();
+     return dispatch_scan(c, c.scanLin, kScanSpectralLinSpv, sizeof(kScanSpectralLinSpv),
+-                         cmy, rgb, npix, dye, icmf, xyz2rgb);
++                         cmy, rgb, npix, dye, icmf, xyz2rgb, integrity_failed);
+ }
+ 
+ // A NegPy scanner is one device-resident DAG, not a series of CPU/GPU operators.
+@@ -5317,6 +5360,10 @@ bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
+         return false;
+     }
+     if (!ok || !diagnostics.engaged) return false;
++    if (!blur_integrity::matches(rgb, out.data(), width, height, sigma_px)) {
++        stage_timing_note_operator(STG_SCAN_SPATIAL, false, "blur-integrity");
++        return false;
++    }
+     std::memcpy(rgb, out.data(), out.size() * sizeof(float));
+     return true;
+ }
+@@ -5355,6 +5402,10 @@ bool gaussian_blur_rgb(double* rgb, int width, int height,
+     HalationScatterDiagnostics diagnostics{};
+     const bool ok = halation_scatter(request, out.get(), &diagnostics);
+     if (!ok || !diagnostics.engaged) return false;
++    if (!blur_integrity::matches(rgb, out.get(), width, height, sigma_px)) {
++        stage_timing_note_operator(STG_SCAN_SPATIAL, false, "blur-integrity");
++        return false;
++    }
+     parallel_for(0, static_cast<int>(total), [&](int lo, int hi) {
+         for (int i = lo; i < hi; ++i) rgb[i] = out[i];
+     });
+diff --git a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.h b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.h
+index fcf1285..153e1a7 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.h
++++ b/native-android/engine/spektra-core/src/main/cpp/gpu/vulkan_compute.h
+@@ -178,7 +178,8 @@ bool cctf_encode_srgb(float* data, size_t n);
+ // non-finite densities at upload (NaN/Inf -> 1e4f -> black), so shader NaN
+ // behaviour never decides pixels.
+ bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
+-                   const float* dye, const float* icmf, const float* xyz2rgb);
++                   const float* dye, const float* icmf, const float* xyz2rgb,
++                   bool* integrity_failed = nullptr);
+ 
+ // LINEAR variant (GPU M1, #146): the same 81-band integral, but the output is
+ // UNCLIPPED linear output-space RGB — no CAT02 fold, no CCTF, no clamp — so the
+@@ -187,7 +188,8 @@ bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
+ // matrix (Mc stays in the CPU encode). Same tables, same fallback contract,
+ // same preview-only law as scan_spectral.
+ bool scan_spectral_linear(const float* cmy, float* rgb, uint32_t npix,
+-                          const float* dye, const float* icmf, const float* xyz2rgb);
++                          const float* dye, const float* icmf, const float* xyz2rgb,
++                          bool* integrity_failed = nullptr);
+ 
+ // Contrast-mask gain (gpu/contrast_mask.comp) on the print integral's raw
+ // output: per pixel k = 2^d of model/contrast_mask.cpp's apply step, exactly
+diff --git a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
+index 0c24c7e..0722dd1 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/runtime/stages/scanning.cpp
+@@ -390,13 +390,14 @@ void scan(const Profile& film, const ScanningParams& params,
+     // this block, so the CPU path below stays byte-identical. Any failure
+     // (ineligible frame, no device, failed self-check, failed dispatch) falls
+     // through to the unchanged CPU path for this frame.
++    bool gpu_integrity_failed = false;
+     if (params.allow_gpu && S == kGpuNB && gpu_scan_eligible(params) &&
+         spk::gpu::available() && gpu_scan_self_check(film, viewing)) {
+         GpuScanTables t;
+         if (build_gpu_scan_tables(film, viewing, SPK_CS_SRGB, &t) &&
+             spk::gpu::scan_spectral(density_cmy, rgb_out,
+                                     static_cast<uint32_t>(npix), t.dye.data(),
+-                                    t.icmf.data(), t.m_engine)) {
++                                    t.icmf.data(), t.m_engine, &gpu_integrity_failed)) {
+             g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+             // Tone curve post-pass: the CPU encode applies it on the same
+             // display-referred, clipped values the GPU just produced. Inactive
+@@ -503,7 +504,7 @@ void scan(const Profile& film, const ScanningParams& params,
+     // direct fp32 integral, ~2e-6, is tighter than every locked LUT17 case). Any
+     // failure falls through to the CPU path for this frame.
+     std::unique_ptr<double[]> lin_buf;
+-    if (params.allow_gpu && S == kGpuNB && gpu_scan_frame_ok(params) &&
++    if (!gpu_integrity_failed && params.allow_gpu && S == kGpuNB && gpu_scan_frame_ok(params) &&
+         spk::gpu::available() && gpu_scan_self_check(film, viewing)) {
+         GpuScanTables t;
+         if (build_gpu_scan_tables(film, viewing, params.output_color_space, &t)) {
+@@ -511,7 +512,7 @@ void scan(const Profile& film, const ScanningParams& params,
+             if (spk::gpu::scan_spectral_linear(density_cmy, gpu_lin.data(),
+                                                static_cast<uint32_t>(npix),
+                                                t.dye.data(), t.icmf.data(),
+-                                               t.m_space)) {
++                                               t.m_space, &gpu_integrity_failed)) {
+                 lin_buf.reset(new double[static_cast<size_t>(npix) * 3]);
+                 double* const lin = lin_buf.get();
+                 // Viewing glare composes linearly past the matrix:
+@@ -919,7 +920,7 @@ void scan(const Profile& film, const ScanningParams& params,
+         double sg[3] = {params.lens_blur, params.lens_blur, params.lens_blur};
+         // The GPU route is measured slower IN AN EXPORT -- see the note on the
+         // unsharp blur below -- so it is behind a knob until that is re-measured.
+-        if (!try_gpu_blur(lin_rgb, width, height, sg, params.allow_gpu))
++        if (gpu_integrity_failed || !try_gpu_blur(lin_rgb, width, height, sg, params.allow_gpu))
+             gaussian_blur_per_channel_d(lin_rgb, width, height, 3, sg);
+     }
+ 
+@@ -927,7 +928,7 @@ void scan(const Profile& film, const ScanningParams& params,
+     // in the linear output space, after the lens blur and before the CAT02
+     // round-trip + CCTF. (apply_gaussian_blur / apply_unsharp_mask in
+     // model/diffusion.py.)
+-    if (do_unsharp && !gpu_blur_enabled(params.allow_gpu)) {
++    if (do_unsharp && (gpu_integrity_failed || !gpu_blur_enabled(params.allow_gpu))) {
+         // PEAK MEMORY (#300), CPU route: the unsharp mask is per-channel, so it
+         // runs one channel at a time over a single float64 plane instead of a
+         // whole interleaved `blur` copy (plus the blur's own channel plane).
+diff --git a/native-android/tools/negpy/CMakeLists.txt b/native-android/tools/negpy/CMakeLists.txt
+index 181c022..377d79b 100644
+--- a/native-android/tools/negpy/CMakeLists.txt
++++ b/native-android/tools/negpy/CMakeLists.txt
+@@ -12,6 +12,7 @@ if(NEGPY_VULKAN)
+     find_path(NEGPY_VULKAN_INCLUDE vulkan/vulkan.h REQUIRED)
+     find_library(NEGPY_VULKAN_LIBRARY NAMES vulkan libvulkan.so.1 REQUIRED)
+     target_compile_definitions(scanner_oracle PRIVATE SPK_ENABLE_VULKAN=1)
++    target_compile_definitions(scanner_oracle PRIVATE SPK_TEST_GPU_SCAN_FAULTS=1)
+     target_include_directories(scanner_oracle PRIVATE ${NEGPY_VULKAN_INCLUDE})
+     target_link_libraries(scanner_oracle PRIVATE ${NEGPY_VULKAN_LIBRARY})
+ endif()
+@@ -30,6 +31,10 @@ if(NEGPY_VULKAN)
+     target_include_directories(negpy_cancellation_probe PRIVATE "${CORE}")
+     target_link_libraries(negpy_cancellation_probe PRIVATE scanner_oracle)
+     add_test(NAME negpy_gpu_cancellation COMMAND negpy_cancellation_probe)
++    add_executable(scan_integrity_probe scan_integrity_probe.cpp)
++    target_include_directories(scan_integrity_probe PRIVATE "${CORE}")
++    target_link_libraries(scan_integrity_probe PRIVATE scanner_oracle)
++    add_test(NAME export_gpu_slice_integrity COMMAND scan_integrity_probe "${CORE}/../assets/spektra")
+ endif()
+ foreach(PROBE noritsu_factory_probe audit_context_probe gpu_cancellation_probe)
+     add_executable(${PROBE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/native-upstream/${PROBE}.cpp")
+diff --git a/native-android/tools/negpy/scan_integrity_probe.cpp b/native-android/tools/negpy/scan_integrity_probe.cpp
+new file mode 100644
+index 0000000..30ccb22
+--- /dev/null
++++ b/native-android/tools/negpy/scan_integrity_probe.cpp
+@@ -0,0 +1,114 @@
++// GPL-3.0-only. Export slice corruption: real Vulkan plus injected readback damage.
++#include "gpu/scan_integrity.h"
++#include "gpu/blur_integrity.h"
++#include "gpu/vulkan_compute.h"
++#include "spektra.h"
++#include <array>
++#include <iostream>
++#include <stdexcept>
++#include <vector>
++using namespace spk::gpu;
++extern "C" void spk_test_damage_gpu_scan_slice(int);
++static void check(bool value, const char* label) {
++    if (!value) throw std::runtime_error(label);
++    std::cout << "PASS " << label << '\n';
++}
++int main(int argc, char** argv) try {
++    if(argc!=2) return 2;
++    std::array<float,243> dye{}, cmf{};
++    const float matrix[] = {1,0,0,0,1,0,0,0,1};
++    // Independent coloured bands and density ramps: shifted/stale rows must
++    // not accidentally match a constant neutral test lattice.
++    for (int b=0;b<81;b++) {
++        for(int c=0;c<3;c++) {
++            dye[b*3+c] = b%3==c ? 1.f : .05f;
++            cmf[b*3+c] = b%3==c ? 1.f/27.f : 0.f;
++        }
++    }
++    constexpr uint32_t count=65535u*64u+7193u; // at least TWO real export slices
++    std::vector<float> source(size_t(count)*3), out(source.size());
++    for(uint32_t p=0;p<count;p++)for(int c=0;c<3;c++)
++        source[size_t(p)*3+c]=.02f+float((p/503+c*31)%257)/130.f;
++    for(bool encoded:{false,true}) {
++        check(encoded ? scan_spectral(source.data(),out.data(),count,dye.data(),cmf.data(),matrix)
++                      : scan_spectral_linear(source.data(),out.data(),count,dye.data(),cmf.data(),matrix),
++              "real multi-slice Vulkan dispatch succeeds with integrity checks");
++        check(scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "valid real GPU output passes the independent CPU slice reference");
++        const auto pristine=out;
++        std::fill(out.begin(),out.begin()+65536*3,0.f);
++        check(!scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "black top band is rejected");
++        out=pristine;
++        std::fill(out.end()-65536*3,out.end(),0.f);
++        check(!scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "black final band is rejected");
++        out=pristine;
++        std::copy(pristine.begin()+503*3,pristine.end(),out.begin());
++        check(!scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "shifted image rows are rejected");
++        out=pristine;out[size_t(32768)*3+1]+=.05f;
++        check(!scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "wrong colour at an interior sample is rejected");
++        out=pristine;scan_integrity::poison(out.data(),count);
++        check(!scan_integrity::matches(source.data(),out.data(),count,dye.data(),cmf.data(),matrix,encoded),
++              "unwritten/stale output canaries are rejected");
++    }
++    std::vector<uint32_t> indices;
++    for(uint32_t n:{1u,2u,4095u,4096u,4097u,7193u}) {
++        indices.clear();scan_integrity::samples(n,[&](uint32_t p){indices.push_back(p);});
++        check(indices.front()==0&&indices.back()<n,"sample indices stay in a short last slice");
++        check(std::find(indices.begin(),indices.end(),n-1)!=indices.end(),"last pixel is always checked");
++    }
++    // The preset's scan optics run AFTER the spectral integral. Check that
++    // second possible source of shifted/black stripes before its in-place copy.
++    constexpr int blurW=1351,blurH=1009;
++    std::vector<float> sharp(size_t(blurW)*blurH*3);
++    for(int y=0;y<blurH;y++)for(int x=0;x<blurW;x++)for(int c=0;c<3;c++)
++        sharp[(size_t(y)*blurW+x)*3+c]=.1f+.6f*y/blurH+.1f*x/blurW+.01f*c;
++    for(double sigmaValue:{.3,.7,2.9}) {
++        const double sigma[]={sigmaValue,sigmaValue,sigmaValue};
++        auto blurred=sharp;
++        check(gaussian_blur_rgb_f32(blurred.data(),blurW,blurH,sigma),"actual GPU scanner blur passes its frame reference");
++        check(blur_integrity::matches(sharp.data(),blurred.data(),blurW,blurH,sigma),"GPU blur agrees with independent FIR samples");
++        std::fill(blurred.end()-blurW*120*3,blurred.end(),0.f);
++        check(!blur_integrity::matches(sharp.data(),blurred.data(),blurW,blurH,sigma),"black strip after scanner optics is rejected");
++    }
++    spk_engine* engine=nullptr;
++    check(spk_engine_create(argv[1],&engine)==SPK_OK,"production engine created");
++    struct Owner {spk_engine* p;~Owner(){spk_engine_destroy(p);}} owner{engine};
++    constexpr int width=3073,height=1469;
++    source.resize(size_t(width)*height*3);
++    for(int y=0;y<height;y++)for(int x=0;x<width;x++)for(int c=0;c<3;c++)
++        source[(size_t(y)*width+x)*3+c]=.01f+.6f*float((x*13+y*3+c*53)%401)/401.f;
++    spk_image input{source.data(),width,height,SPK_CS_PROPHOTO};
++    spk_params p{};spk_default_params(&p);
++    p.film_profile="fujifilm_provia_100f";p.print_profile="kodak_portra_endura";
++    p.experimental_json=R"({"outputModel":{"mode":"digital"}})";
++    p.scan_film=1;p.auto_exposure=p.grain_active=p.halation_active=p.dir_couplers_active=p.glare_active=0;
++    p.scanner_lens_blur=p.scanner_unsharp[0]=p.scanner_unsharp[1]=0;
++    p.disable_buffer_memos=1;
++    auto render=[&] {
++        spk_image result{};
++        check(spk_simulate(engine,&input,&p,&result)==SPK_OK,"export render succeeds");
++        check(result.width==width&&result.height==height,"export keeps all source rows");
++        std::vector<float> pixels(result.data,result.data+source.size());
++        spk_image_free(&result);return pixels;
++    };
++    const auto cpu=render();p.gpu_export=1;
++    (void)render(); // qualify the one-time on-device lattice before injecting a frame fault
++    const auto before=spk_gpu_scan_frames();
++    for(int slice:{0,1}) {
++        spk_test_damage_gpu_scan_slice(slice);
++        check(render()==cpu,"a damaged GPU stripe triggers a byte-exact WHOLE-frame CPU export");
++        check(spk_gpu_scan_frames()==before,"a rejected slice is not published as a GPU frame");
++    }
++    (void)render();
++    check(spk_gpu_scan_frames()>before,"GPU scanning recovers after the damaged frame");
++    p.gpu_export=0;p.output_gamut_compress=4;
++    p.scanner_lens_blur=.3f;p.scanner_unsharp[0]=p.scanner_unsharp[1]=.7f;
++    const auto cpuOptics=render();p.gpu_export=1;
++    spk_test_damage_gpu_scan_slice(1);
++    check(render()==cpuOptics,"linear scan failure also keeps gamut, blur and sharpening on the CPU reference");
++    return 0;
++} catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
