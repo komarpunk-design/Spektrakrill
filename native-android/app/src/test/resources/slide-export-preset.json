@@ -1,0 +1,310 @@
+{
+  "spektrafilmLab": {
+    "spectralMethod": "arctic2026beta04",
+    "noritsuJobId": "ls600-g0t1-neutral-v1",
+    "outputModel": {
+      "mode": "negpy-frontier",
+      "noritsuJobEnabled": true,
+      "noritsuLocalContrast": true,
+      "noritsuFilmSharp": true,
+      "noritsuHueSat": true,
+      "noritsuJobNormalize": true
+    },
+    "grainRms": true,
+    "grainRmsRed": 8,
+    "grainRmsGreen": 8,
+    "grainRmsBlue": 8,
+    "grainFloorRed": 0.03,
+    "grainFloorGreen": 0.03,
+    "grainFloorBlue": 0.03,
+    "grainUniformityRed": 0.97,
+    "grainUniformityGreen": 0.97,
+    "grainUniformityBlue": 0.97,
+    "grainScaleFast": 1,
+    "grainScaleMid": 0.4,
+    "grainScaleSlow": 0.25,
+    "grainUsmSigma": 0.7,
+    "grainUsmAmount": 1.5,
+    "dirLangmuir": true,
+    "dirDonorRed": 1,
+    "dirDonorGreen": 1,
+    "dirDonorBlue": 1,
+    "dirReceiverRed": 1,
+    "dirReceiverGreen": 1,
+    "dirReceiverBlue": 1,
+    "dirTailUm": 200,
+    "dirTailWeight": 0.03,
+    "layeredTransport": {
+      "model": "layered"
+    }
+  },
+  "schema": "org.spektrafilm.preset",
+  "version": 2,
+  "filmProfile": "fujifilm_provia_100f",
+  "printProfile": "kodak_portra_endura",
+  "input": {
+    "inputColorSpace": "ProPhoto RGB",
+    "inputCctfDecoding": false,
+    "spectralUpsampling": "HANATOS2025",
+    "adaptationWindow": true,
+    "adaptationSurface": false,
+    "spectralGaussianBlur": 0,
+    "filterUv": [
+      0,
+      410,
+      8
+    ],
+    "filterIr": [
+      0,
+      675,
+      15
+    ],
+    "upscaleFactor": 1,
+    "crop": false,
+    "cropCenter": [
+      0.5,
+      0.5
+    ],
+    "cropSize": [
+      0.10000000149011612,
+      0.10000000149011612
+    ],
+    "straighten": 0
+  },
+  "raw": {
+    "whiteBalance": "CUSTOM",
+    "temperature": 5500,
+    "tint": 1,
+    "hotPixels": false,
+    "chromaNoise": 0
+  },
+  "creativeWb": {
+    "temp": 0,
+    "tint": 0,
+    "balanceToFilmStock": true
+  },
+  "grade": {
+    "contrast": 0,
+    "saturation": 25,
+    "vibrance": 25,
+    "gamutCompress": 0
+  },
+  "masks": {
+    "schema": "org.spektrafilm.mask-set",
+    "version": 1,
+    "adjustments": []
+  },
+  "camera": {
+    "exposureCompensationEv": 0,
+    "autoExposure": true,
+    "autoExposureMethod": "center_weighted",
+    "filmFormatMm": 24,
+    "lensBlurUm": 0.30000001192092896,
+    "diffusion": {
+      "active": false,
+      "family": "black_pro_mist",
+      "strength": 0.5,
+      "spatialScale": 1,
+      "haloWarmth": 0,
+      "coreIntensity": 1,
+      "coreSize": 1,
+      "haloIntensity": 1,
+      "haloSize": 1,
+      "bloomIntensity": 1,
+      "bloomSize": 1
+    },
+    "sceneLatitude": {
+      "active": false,
+      "highlightKnee": 1,
+      "highlightRoom": 2.5,
+      "shadowKnee": -2,
+      "shadowRoom": 0,
+      "rolloff": 2,
+      "maxLift": 4
+    },
+    "dateStamp": {
+      "active": false,
+      "text": "",
+      "corner": 0,
+      "height": 0.04500000178813934,
+      "margin": 0.05000000074505806,
+      "exposureEv": 2.5,
+      "color": [
+        1,
+        0.18000000715255737,
+        0
+      ]
+    }
+  },
+  "enlarger": {
+    "illuminant": "TH-KG3",
+    "printExposure": 1,
+    "printExposureCompensation": true,
+    "yFilterShift": 0,
+    "mFilterShift": 0,
+    "lensBlur": 0,
+    "diffusion": {
+      "active": false,
+      "family": "black_pro_mist",
+      "strength": 0.5,
+      "spatialScale": 1,
+      "haloWarmth": 0,
+      "coreIntensity": 1,
+      "coreSize": 1,
+      "haloIntensity": 1,
+      "haloSize": 1,
+      "bloomIntensity": 1,
+      "bloomSize": 1
+    },
+    "preflashExposure": 0,
+    "preflashYFilterShift": 0,
+    "preflashMFilterShift": 0,
+    "paperGrade": "2"
+  },
+  "scanner": {
+    "lensBlur": 0.30000001192092896,
+    "whiteCorrection": false,
+    "whiteLevel": 0.9800000190734863,
+    "blackCorrection": false,
+    "blackLevel": 0.009999999776482582,
+    "unsharpMask": [
+      0.699999988079071,
+      0.699999988079071
+    ]
+  },
+  "output": {
+    "outputColorSpace": "SRGB",
+    "savingCctfEncoding": true,
+    "outputGamutCompress": "OKLRAB",
+    "inputGamutCompress": "XY",
+    "scanFilm": false
+  },
+  "grain": {
+    "active": true,
+    "sublayersActive": true,
+    "particleAreaUm2": 0.20000000298023224,
+    "particleScale": [
+      0.800000011920929,
+      1,
+      2
+    ],
+    "particleScaleLayers": [
+      2.5,
+      1,
+      0.5
+    ],
+    "densityMin": [
+      0.07000000029802322,
+      0.07999999821186066,
+      0.11999999731779099
+    ],
+    "uniformity": [
+      0.9700000286102295,
+      0.9700000286102295,
+      0.9900000095367432
+    ],
+    "blur": 0.8899999856948853,
+    "blurDyeCloudsUm": 2,
+    "microStructure": [
+      0.20000000298023224,
+      30
+    ],
+    "nSubLayers": 1
+  },
+  "halation": {
+    "active": true,
+    "scatterAmount": 1,
+    "scatterSpatialScale": 1,
+    "halationAmount": 1,
+    "halationSpatialScale": 1,
+    "boostEv": 0,
+    "protectEv": 4,
+    "boostRange": 0.30000001192092896,
+    "scatterCoreUm": [
+      2.200000047683716,
+      2,
+      1.600000023841858
+    ],
+    "scatterTailUm": [
+      9.300000190734863,
+      9.699999809265137,
+      9.100000381469727
+    ],
+    "scatterTailWeightPct": [
+      78,
+      65,
+      67
+    ],
+    "halationStrengthPct": [
+      5,
+      1.5,
+      0
+    ],
+    "firstSigmaUm": [
+      65,
+      65,
+      65
+    ],
+    "nBounces": 3,
+    "bounceDecay": 0.5,
+    "renormalize": true
+  },
+  "couplers": {
+    "active": true,
+    "amount": 1,
+    "inhibitionSamelayer": 1,
+    "inhibitionInterlayer": 1,
+    "gammaSamelayer": [
+      0.2786000072956085,
+      0.1256999969482422,
+      0.3479999899864197
+    ],
+    "gammaRtoGb": [
+      0.14480000734329224,
+      0.20029999315738678
+    ],
+    "gammaGtoRb": [
+      0.051600001752376556,
+      0.125
+    ],
+    "gammaBtoRg": [
+      0.05180000141263008,
+      0.30889999866485596
+    ],
+    "diffusionSizeUm": 20,
+    "diffusionTailUm": 200,
+    "diffusionTailWeight": 0.05999999865889549
+  },
+  "glare": {
+    "active": true,
+    "percent": 0.029999999329447746,
+    "roughness": 0.699999988079071,
+    "blur": 0.5
+  },
+  "contrastMask": {
+    "active": false,
+    "highlights": 1,
+    "shadows": 0.5,
+    "core": 0.25,
+    "scale": 0.029999999329447746
+  },
+  "experimental": {
+    "filmGammaFactor": 1,
+    "printGammaFactor": 1,
+    "morphActive": false,
+    "morphGammaFactor": 1,
+    "morphGammaFactorFast": 1,
+    "morphGammaFactorSlow": 1,
+    "morphGammaFactorRed": 1,
+    "morphGammaFactorGreen": 1,
+    "morphGammaFactorBlue": 1,
+    "morphDeveloperExhaustion": 0
+  },
+  "toneCurve": {
+    "active": false,
+    "master": [],
+    "red": [],
+    "green": [],
+    "blue": []
+  }
+}

@@ -390,13 +390,14 @@ void scan(const Profile& film, const ScanningParams& params,
     // this block, so the CPU path below stays byte-identical. Any failure
     // (ineligible frame, no device, failed self-check, failed dispatch) falls
     // through to the unchanged CPU path for this frame.
+    bool gpu_integrity_failed = false;
     if (params.allow_gpu && S == kGpuNB && gpu_scan_eligible(params) &&
         spk::gpu::available() && gpu_scan_self_check(film, viewing)) {
         GpuScanTables t;
         if (build_gpu_scan_tables(film, viewing, SPK_CS_SRGB, &t) &&
             spk::gpu::scan_spectral(density_cmy, rgb_out,
                                     static_cast<uint32_t>(npix), t.dye.data(),
-                                    t.icmf.data(), t.m_engine)) {
+                                    t.icmf.data(), t.m_engine, &gpu_integrity_failed)) {
             g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
             // Tone curve post-pass: the CPU encode applies it on the same
             // display-referred, clipped values the GPU just produced. Inactive
@@ -503,7 +504,7 @@ void scan(const Profile& film, const ScanningParams& params,
     // direct fp32 integral, ~2e-6, is tighter than every locked LUT17 case). Any
     // failure falls through to the CPU path for this frame.
     std::unique_ptr<double[]> lin_buf;
-    if (params.allow_gpu && S == kGpuNB && gpu_scan_frame_ok(params) &&
+    if (!gpu_integrity_failed && params.allow_gpu && S == kGpuNB && gpu_scan_frame_ok(params) &&
         spk::gpu::available() && gpu_scan_self_check(film, viewing)) {
         GpuScanTables t;
         if (build_gpu_scan_tables(film, viewing, params.output_color_space, &t)) {
@@ -511,7 +512,7 @@ void scan(const Profile& film, const ScanningParams& params,
             if (spk::gpu::scan_spectral_linear(density_cmy, gpu_lin.data(),
                                                static_cast<uint32_t>(npix),
                                                t.dye.data(), t.icmf.data(),
-                                               t.m_space)) {
+                                               t.m_space, &gpu_integrity_failed)) {
                 lin_buf.reset(new double[static_cast<size_t>(npix) * 3]);
                 double* const lin = lin_buf.get();
                 // Viewing glare composes linearly past the matrix:
@@ -919,7 +920,7 @@ void scan(const Profile& film, const ScanningParams& params,
         double sg[3] = {params.lens_blur, params.lens_blur, params.lens_blur};
         // The GPU route is measured slower IN AN EXPORT -- see the note on the
         // unsharp blur below -- so it is behind a knob until that is re-measured.
-        if (!try_gpu_blur(lin_rgb, width, height, sg, params.allow_gpu))
+        if (gpu_integrity_failed || !try_gpu_blur(lin_rgb, width, height, sg, params.allow_gpu))
             gaussian_blur_per_channel_d(lin_rgb, width, height, 3, sg);
     }
 
@@ -927,7 +928,7 @@ void scan(const Profile& film, const ScanningParams& params,
     // in the linear output space, after the lens blur and before the CAT02
     // round-trip + CCTF. (apply_gaussian_blur / apply_unsharp_mask in
     // model/diffusion.py.)
-    if (do_unsharp && !gpu_blur_enabled(params.allow_gpu)) {
+    if (do_unsharp && (gpu_integrity_failed || !gpu_blur_enabled(params.allow_gpu))) {
         // PEAK MEMORY (#300), CPU route: the unsharp mask is per-channel, so it
         // runs one channel at a time over a single float64 plane instead of a
         // whole interleaved `blur` copy (plus the blur's own channel plane).

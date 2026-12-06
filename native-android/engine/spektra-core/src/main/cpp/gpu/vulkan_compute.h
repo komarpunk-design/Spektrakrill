@@ -178,7 +178,8 @@ bool cctf_encode_srgb(float* data, size_t n);
 // non-finite densities at upload (NaN/Inf -> 1e4f -> black), so shader NaN
 // behaviour never decides pixels.
 bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
-                   const float* dye, const float* icmf, const float* xyz2rgb);
+                   const float* dye, const float* icmf, const float* xyz2rgb,
+                   bool* integrity_failed = nullptr);
 
 // LINEAR variant (GPU M1, #146): the same 81-band integral, but the output is
 // UNCLIPPED linear output-space RGB — no CAT02 fold, no CCTF, no clamp — so the
@@ -187,7 +188,8 @@ bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
 // matrix (Mc stays in the CPU encode). Same tables, same fallback contract,
 // same preview-only law as scan_spectral.
 bool scan_spectral_linear(const float* cmy, float* rgb, uint32_t npix,
-                          const float* dye, const float* icmf, const float* xyz2rgb);
+                          const float* dye, const float* icmf, const float* xyz2rgb,
+                          bool* integrity_failed = nullptr);
 
 // Contrast-mask gain (gpu/contrast_mask.comp) on the print integral's raw
 // output: per pixel k = 2^d of model/contrast_mask.cpp's apply step, exactly

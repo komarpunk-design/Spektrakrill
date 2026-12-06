@@ -88,8 +88,8 @@ bool available() { return false; }
 bool release_resources() { return false; }
 bool low_priority_queue() { return false; }
 bool cctf_encode_srgb(float*, size_t) { return false; }
-bool scan_spectral(const float*, float*, uint32_t, const float*, const float*, const float*) { return false; }
-bool scan_spectral_linear(const float*, float*, uint32_t, const float*, const float*, const float*) { return false; }
+bool scan_spectral(const float*, float*, uint32_t, const float*, const float*, const float*, bool* failed) { if(failed)*failed=false;return false; }
+bool scan_spectral_linear(const float*, float*, uint32_t, const float*, const float*, const float*, bool* failed) { if(failed)*failed=false;return false; }
 bool contrast_mask_gain(const float*, float*, uint32_t, const float*, const float*,
                         const ContrastMaskGainParams&) { return false; }
 uint64_t scoped_reclaim_count() { return 0; }
@@ -203,11 +203,18 @@ bool halation_scatter(const HalationScatterRequest&, double*,
 #include "gpu/printing_spv.h"
 #include "gpu/scan_spectral_chain_spv.h"
 #include "gpu/scan_spectral_lin_spv.h"
+#include "gpu/scan_integrity.h"
+#include "gpu/blur_integrity.h"
 #include "gpu/scan_spectral_spv.h"
 #include "gpu/negpy_scanner_spv.h"
 
 namespace spk::gpu {
 namespace {
+
+#if defined(SPK_TEST_GPU_SCAN_FAULTS)
+// Host qualification only. Android's CMake never defines this macro.
+std::atomic<int> scan_fault_slice{-1};
+#endif
 
 // Cancellation never abandons a pending submission. Poll on the owning thread,
 // wait for completion, reset the fence, then unwind before readback or another submit.
@@ -1891,7 +1898,9 @@ bool cctf_encode_srgb(float* data, size_t n) {
 // Shared dispatch body for the two scan kernels (mutex held by the callers).
 static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t spvBytes,
                           const float* cmy, float* rgb, uint32_t npix,
-                          const float* dye, const float* icmf, const float* xyz2rgb) {
+                          const float* dye, const float* icmf, const float* xyz2rgb,
+                          bool* integrity_failed) {
+    if (integrity_failed) *integrity_failed = false;
     if (!c.ok || !cmy || !rgb || npix == 0 || !dye || !icmf || !xyz2rgb) return false;
     const int NB = 81;
     const VkDeviceSize tblBytes = static_cast<VkDeviceSize>(NB) * 3u * sizeof(float);
@@ -1981,6 +1990,10 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
                             std::chrono::steady_clock::now() - t_guard).count();
             bytes_up += static_cast<uint64_t>(ncomp) * sizeof(float);
 
+            // A skipped invocation must not look like a valid pixel left by a
+            // preceding preview/slice. Poison only the validation samples.
+            scan_integrity::poison(static_cast<float*>(s.out.mapped), n);
+
             // Record + submit. The command buffer is reused; each slice's fence
             // is waited before the buffer is reset again.
             const auto t_gpu = std::chrono::steady_clock::now();
@@ -2003,6 +2016,30 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
             if (reset_render_fence(c.device, &s.fence) != VK_SUCCESS) { slice_ok = false; break; }
             gpu_ms += std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_gpu).count();
+
+            const auto t_check = std::chrono::steady_clock::now();
+#if defined(SPK_TEST_GPU_SCAN_FAULTS)
+            if (scan_fault_slice.load() == int(base / MAX_SLICE)) {
+                scan_fault_slice.store(-1);
+                // Simulate an incomplete final GPU stripe after earlier slices
+                // have already been read, the failure a tiny self-test misses.
+                auto* damaged = static_cast<float*>(s.out.mapped);
+                std::fill(damaged, damaged + ncomp, 0.f);
+            }
+#endif
+            const bool valid_slice = scan_integrity::matches(
+                src, static_cast<const float*>(s.out.mapped), n,
+                dye, icmf, xyz2rgb, &s == &c.scanFused);
+            guard_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t_check).count();
+            if (!valid_slice) {
+                // Returning false discards the ENTIRE accelerated scan. The
+                // caller overwrites all pixels on CPU, including earlier slices.
+                stage_timing_note_operator(STG_SCAN, false, "slice-integrity");
+                if (integrity_failed) *integrity_failed = true;
+                slice_ok = false;
+                break;
+            }
 
             // Read this slice back (persistently mapped, HOST_COHERENT).
             const auto t_back = std::chrono::steady_clock::now();
@@ -2031,19 +2068,25 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
 }
 
 bool scan_spectral(const float* cmy, float* rgb, uint32_t npix,
-                   const float* dye, const float* icmf, const float* xyz2rgb) {
+                   const float* dye, const float* icmf, const float* xyz2rgb,
+                   bool* integrity_failed) {
     std::lock_guard<GpuMutex> lk(gpu_mutex());
     Ctx& c = ctx();
     return dispatch_scan(c, c.scanFused, kScanSpectralSpv, sizeof(kScanSpectralSpv),
-                         cmy, rgb, npix, dye, icmf, xyz2rgb);
+                         cmy, rgb, npix, dye, icmf, xyz2rgb, integrity_failed);
 }
 
+#if defined(SPK_TEST_GPU_SCAN_FAULTS)
+extern "C" void spk_test_damage_gpu_scan_slice(int slice) { scan_fault_slice.store(slice); }
+#endif
+
 bool scan_spectral_linear(const float* cmy, float* rgb, uint32_t npix,
-                          const float* dye, const float* icmf, const float* xyz2rgb) {
+                          const float* dye, const float* icmf, const float* xyz2rgb,
+                          bool* integrity_failed) {
     std::lock_guard<GpuMutex> lk(gpu_mutex());
     Ctx& c = ctx();
     return dispatch_scan(c, c.scanLin, kScanSpectralLinSpv, sizeof(kScanSpectralLinSpv),
-                         cmy, rgb, npix, dye, icmf, xyz2rgb);
+                         cmy, rgb, npix, dye, icmf, xyz2rgb, integrity_failed);
 }
 
 // A NegPy scanner is one device-resident DAG, not a series of CPU/GPU operators.
@@ -5317,6 +5360,10 @@ bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
         return false;
     }
     if (!ok || !diagnostics.engaged) return false;
+    if (!blur_integrity::matches(rgb, out.data(), width, height, sigma_px)) {
+        stage_timing_note_operator(STG_SCAN_SPATIAL, false, "blur-integrity");
+        return false;
+    }
     std::memcpy(rgb, out.data(), out.size() * sizeof(float));
     return true;
 }
@@ -5355,6 +5402,10 @@ bool gaussian_blur_rgb(double* rgb, int width, int height,
     HalationScatterDiagnostics diagnostics{};
     const bool ok = halation_scatter(request, out.get(), &diagnostics);
     if (!ok || !diagnostics.engaged) return false;
+    if (!blur_integrity::matches(rgb, out.get(), width, height, sigma_px)) {
+        stage_timing_note_operator(STG_SCAN_SPATIAL, false, "blur-integrity");
+        return false;
+    }
     parallel_for(0, static_cast<int>(total), [&](int lo, int hi) {
         for (int i = lo; i < hi; ++i) rgb[i] = out[i];
     });
