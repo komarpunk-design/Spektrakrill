@@ -1,0 +1,340 @@
+diff --git a/native-android/app/build.gradle.kts b/native-android/app/build.gradle.kts
+index 1cb24f4..1e27928 100644
+--- a/native-android/app/build.gradle.kts
++++ b/native-android/app/build.gradle.kts
+@@ -51,8 +51,8 @@ android {
+         applicationId = "app.spektrafilm.lab"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 155
+-        versionName = "9.85"
++        versionCode = 156
++        versionName = "9.86"
+         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
+         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
+     }
+diff --git a/native-android/app/src/test/java/com/spectrafilm/app/FilmFirstDefaultsTest.kt b/native-android/app/src/test/java/com/spectrafilm/app/FilmFirstDefaultsTest.kt
+index 8179482..dd7913a 100644
+--- a/native-android/app/src/test/java/com/spectrafilm/app/FilmFirstDefaultsTest.kt
++++ b/native-android/app/src/test/java/com/spectrafilm/app/FilmFirstDefaultsTest.kt
+@@ -51,4 +51,22 @@ class FilmFirstDefaultsTest {
+   val target=ParamsState();target.applyFilmFirstDefaults(ctx,"kodak_portra_400",fresh=true);Presets.decode(recipe,target)
+   assertEquals(old.toParams(),target.toParams());assertEquals("",target.labJson)
+  }
++ @Test fun scannerSelectionPreservesSelectedStockAndManualFilmCharacter(){
++  for(id in listOf("kodak_portra_400","kodak_gold_200","exp_kodak_portra_400","negs_harman_phoenix_200","negs_ilford_hp5_plus_6p5min","fujifilm_velvia_100")){
++   val s=ParamsState();s.applyFilmFirstDefaults(ctx,id,fresh=true)
++   s.filmGammaFactor=1.6f;s.exposureCompensationEv=.75f
++   s.setLab("filmBaseActive",true);s.setLab("filmBaseCyan",1.4)
++   s.setLab("filmChemistry",true);s.setLab("filmRed",1.2)
++   val original=s.toParams()
++   for(mode in SCAN_RECEIVER_MODES){
++    s.chooseScanReceiver(mode);val p=s.toParams()
++    assertEquals(id,p.filmProfile);assertEquals(original.filmRender,p.filmRender)
++    assertEquals(original.camera,p.camera);assertTrue(p.io.scanFilm)
++    assertEquals(1.4f,s.labNumber("filmBaseCyan"),0f);assertEquals(1.2f,s.labNumber("filmRed"),0f)
++    val restored=ParamsState();Presets.decode(Presets.encode(s),restored)
++    assertEquals(p,restored.toParams())
++   }
++  }
++ }
++
+ }
+diff --git a/native-android/docs/FILM_RECEIVER_FIDELITY_986.md b/native-android/docs/FILM_RECEIVER_FIDELITY_986.md
+new file mode 100644
+index 0000000..9a48391
+--- /dev/null
++++ b/native-android/docs/FILM_RECEIVER_FIDELITY_986.md
+@@ -0,0 +1,46 @@
++# Spektrafilm 9.86 — передача плёнки в сканеры
++
++База: 9.85, `fce8f343835ce40c939a69c4a13507ade920d802`. Ветка `fix/film-receiver-fidelity-986`. Алгоритмы проявки, спектры/характеристические кривые материалов, исходные LUT и заводские банки сканеров не заменялись.
++
++## Подтверждённая причина
++
++В Digital Reference, Auto Levels, Lab Scan и адаптере Noritsu гамма плёнки использовалась дважды: в проявке и затем при вычислении эталонного наклона сканера. Если разработанные плотности соответствовали `D = F(g*x)`, то деление на наклон, тоже измеренный с `g`, почти отменяло изменение `g`.
++
++На Portra 400 увеличение гаммы с 1 до 1.6 до исправления меняло центральный наклон Digital Reference лишь с 1.62879 до 1.63052. После исправления — с 1.62879 до 2.57965. Это измерение log10-отношения выходного зелёного канала на шкале; оно не является оценкой эстетики или аппаратной точности.
++
++Кроме того, эталон рассчитывался через уже изменённую основу и кривые. Даже добавление 0.15 OD к основе полностью компенсировалось калибровкой. Изменения цвета основы и химии могли теряться.
++
++## Исправление
++
++Для цифровых негативных маршрутов сохраняется независимая копия выбранного исходного профиля до пользовательской химии и правок основы. Эталон сканера вычисляется по этому профилю при единичной гамме. Реальные пиксели продолжают интегрироваться через изменённую основу и спектры; все правки проявки уже находятся в их физических плотностях.
++
++Гамма не применяется повторно в приёмнике. Калибровочный профиль больше не следует за ручными изменениями плёнки. Такой принцип уже использовали Nikon и NegPy; теперь он согласован и в остальных цифровых маршрутах. Нового коэффициента «красивого контраста» не добавлено.
++
++В Noritsu исправлен входной адаптер, а не оригинальные матрицы, кривые, Film Sharp или заводские параметры. При исходных настройках 12 контрольных результатов, включая заводской job, побитно совпали с предыдущей базой. При ручных изменениях гаммы/основы результат намеренно меняется: эти правки теперь доходят до сканирования.
++
++Ключи дисковых кэшей включают версию и время установки APK: после обновления старые готовые результаты не подменяют исправленную обработку. Пресеты и фотографии не удаляются.
++
++## Проверки
++
++| Проверка | Результат |
++|---|---|
++| Каталог → assets | Все 130 плёночных ID присутствуют: 111 негативов и 19 слайдов. Переключение выполняется по ID файла, а не по полю `info.stock`, которое может совпадать у исходной и импортированной версии. SHA-256 материалов сохранены в `stock-inventory.json`. |
++| Все негативы → все модели | 888 сочетаний: 111 × 8. Конечные значения, сохранение тонального диапазона, отсутствие изменения исходных массивов профиля. Это проверка вычислений, а не визуальная оценка каждой фотографии. |
++| Граница плотности/сканер | 25 сценариев: неизменные плотности дают тот же результат независимо от ранее применённой гаммы; основа не компенсируется; эталон не зависит от отредактированных кривых. Включён нормализованный OEM job Noritsu. Новый тест падал на старом Digital Reference. |
++| Полный конвейер | 96 сочетаний: 6 материалов × 2 состояния × 8 моделей. Смена сканера не меняет плёночные CMY-плотности. Выход совпадает с приёмником, которому явно передан исходный профиль. Preview/export при одинаковом размере совпадают. Вход — градиент и цветные поля. |
++| Выходная гамма | 144 сочетания: 3 материала × 8 моделей × 6 пространств. Закодированный результат совпадает с однократной CCTF над линейным результатом; Linear sRGB остаётся линейным. |
++| Слайды | 95 сочетаний: 19 слайдов × 5 негативных моделей. Совпадение с положительным Digital Reference; отсутствие негативной LUT и повторной инверсии. Это существующий маршрут совместимости, а не полноценная E-6 калибровка каждого OEM-сканера. |
++| CPU/GPU | 24 сочетания с изменённой основой и гаммой 1.6. Настоящий Vulkan/Mesa Lavapipe; 15 LED-кадров подтверждены счётчиком dispatch. Максимальная ошибка линейного RGB — 1.49012e-6. Допуск 2e-4. |
++| NegPy | 153 сравнения с неизменённым оригиналом, включая LUT, кривые, шкалы, градиенты, IT8 и фотографию при эквивалентных данных. Максимальная ошибка проверяемых кривых — 0. |
++| Noritsu | 12 результатов побитно совпали с сохранённой базой. |
++| Регрессии | Общий нативный набор 35/35; отдельно CPU/GPU fidelity 2/2 (CPU-тест пересекается). Стенд сканеров 9/9; дополнительно обновлённый fidelity GPU/CPU. Наборы частично пересекаются; их нельзя складывать как число уникальных функций. |
++
++Добавлен Android-тест: смена каждого сканера сохраняет ID выбранной плёнки, гамму, химию, правки основы и параметры камеры; пресет восстанавливается с теми же значениями. Полный Android/JVM-набор: 1665/1665, без ошибок и пропусков. Release APK собран успешно. Полный Lint: 0 ошибок, 1533 предупреждения и 1 рекомендация; преимущественно неполные переводы и стиль. Отчёт приложен.
++
++## Что означает сохранение цвета и контраста
++
++Разные сканеры имеют собственные кривые и преобразования цвета. Auto Levels и автоматическая настройка намеренно меняют уровни; Lab Scan Finish дополнительно меняет тональность и цвет. Эти действия не удалялись. Существующая калибровка разных марок плёнки также сохранена: патч устраняет отмену пользовательских правок, не заменяет виртуальные адаптеры новой аппаратной калибровкой.
++
++Для строгого сравнения следует держать одинаковыми спектральную реконструкцию, экспозицию, автоматические коррекции, гамут, резкость и выходное пространство. Смена сканера сама по себе не должна менять уже проявленные плотности — это проверено отдельно.
++
++Без измеренных пар «настоящий негатив → конкретный аппаратный скан» нельзя гарантировать абсолютную точность цвета, контраста и спектральной чувствительности настоящего Frontier, Nikon, Pakon или Noritsu. Android-устройство недоступно; GPU-проверки выполнены на Lavapipe, интерфейсные проверки — JVM/Robolectric.
+diff --git a/native-android/engine/spektra-core/src/main/cpp/model/output_models.h b/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
+index b89b199..37d8b96 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
++++ b/native-android/engine/spektra-core/src/main/cpp/model/output_models.h
+@@ -171,7 +171,7 @@ struct PositiveScan {
+ 
+ /** Read CMY densities through Fotufilm's 630/545/465 nm LED receiver, then invert
+  * using its softplus scan curve. Calibration/timing is adapted to Spektrafilm. */
+-inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double gamma,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
++inline bool scan(const Profile& f,const Params& p,const float* density,int w,int h,float* result,double /* developed film gamma: not a receiver calibration */,spk_color_space cs,bool encoded,double blur,double usmSigma,double usmAmount,OutputGamutCompress gamut=OutputGamutCompress::kLegacyClip,double knee=0,double limit=1,double power=6,const Profile* nominal=nullptr,bool allowReceiverGpu=false,negpy::Cache* negpyCache=nullptr){
+  if(p.mode=="paper"||p.mode=="negative"||f.is_positive())return false;
+  ScopedStage receiverTiming(STG_SCAN);
+  int count=w*h,n=f.n_samples;if(n<1)return false;
+@@ -189,6 +189,29 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
+  auto read=[&](RGB d){RGB energy={0,0,0};for(int i=0;i<n;i++){if(bands[i][0]+bands[i][1]+bands[i][2]==0)continue;double od=f.base_density[i];for(int k=0;k<3;k++)od+=d[k]*f.channel_density[i*3+k];double light=std::pow(10.,-od);for(int c=0;c<3;c++)energy[c]+=bands[i][c]*light;}for(int c=0;c<3;c++)energy[c]=std::log10(std::max(energy[c]/std::max(sums[c],1e-12),1e-12));return energy;};
+  const bool gpuRead=allowReceiverGpu&&receiver_gpu_integral(f,density,count,result,bands,sums);
+  auto pixel_read=[&](int i){if(!gpuRead)return read(RGB{density[i*3],density[i*3+1],density[i*3+2]});RGB energy;for(int c=0;c<3;c++)energy[c]=std::log10(std::max(double(result[i*3+c]),1e-12));return energy;};
++ // Calibration describes the unedited stock, not the current developed frame.
++ // Gamma, chemistry and base edits are already present in density/f. Repeating
++ // them in the reference silently divides out film contrast and colour changes.
++ auto nominal_reference=[&](){
++  const Profile& anchor=nominal?*nominal:f;
++  std::vector<RGB> weights(anchor.n_samples);RGB norm{};
++  for(int i=0;i<anchor.n_samples;i++)for(int c=0;c<3;c++){
++   double v=std::exp(-.5*std::pow((anchor.wavelengths[i]-centers[c])/widths[c],2));
++   if(!std::isfinite(anchor.base_density[i])||!std::isfinite(anchor.channel_density[i*3])||!std::isfinite(anchor.channel_density[i*3+1])||!std::isfinite(anchor.channel_density[i*3+2]))v=0;
++   weights[i][c]=v;norm[c]+=v;
++  }
++  std::array<RGB,3> references{};const double exposure[]={0,-.15,.15};
++  for(int j=0;j<3;j++){
++   RGB d{};for(int c=0;c<3;c++)d[c]=density_at(anchor,exposure[j],c,1);
++   for(int i=0;i<anchor.n_samples;i++){
++    if(weights[i][0]+weights[i][1]+weights[i][2]==0)continue;
++    double od=anchor.base_density[i];for(int c=0;c<3;c++)od+=d[c]*anchor.channel_density[i*3+c];
++    const double light=std::pow(10.,-od);for(int c=0;c<3;c++)references[j][c]+=weights[i][c]*light;
++   }
++   for(int c=0;c<3;c++)references[j][c]=std::log10(std::max(references[j][c]/std::max(norm[c],1e-12),1e-12));
++  }
++  return references;
++ };
+  const bool useNikon=p.mode=="nikon-scan"&&!f.monochrome;
+  const bool useJob=useNoritsu&&p.jobEnabled;
+  if(useNikon){
+@@ -219,8 +242,8 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
+   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){auto value=pixel_read(i);for(int c=0;c<3;c++)result[i*3+c]=noritsu::density_code(c,value[c]);}});
+   if(p.jobNormalize) {
+    const auto target=noritsu::input::calibrate(*p.job);
+-   RGB middle,lower,upper;for(int c=0;c<3;c++){middle[c]=density_at(f,0,c,gamma);lower[c]=density_at(f,-.15,c,gamma);upper[c]=density_at(f,.15,c,gamma);}
+-   auto reference=read(middle),low=read(lower),high=read(upper);
++   const auto anchors=nominal_reference();
++   auto reference=anchors[0],low=anchors[1],high=anchors[2];
+    RGB inputSlope;for(int c=0;c<3;c++){reference[c]=noritsu::density_code(c,reference[c]);inputSlope[c]=std::max(1.,std::abs(noritsu::density_code(c,high[c])-noritsu::density_code(c,low[c]))/.3);if(!std::isfinite(inputSlope[c]))throw std::runtime_error("Noritsu: invalid film reference");}
+    parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++)for(int c=0;c<3;c++)result[i*3+c]=float(target.middle[c]+(result[i*3+c]-reference[c])*target.slope[c]/inputSlope[c]);});
+   }
+@@ -228,7 +251,7 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
+   const noritsu::Operator op(p.noritsu);const bool active=p.noritsu.active();
+   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){RGB value;for(int c=0;c<3;c++)value[c]=result[i*3+c]*std::pow(2.,p.exposure)*std::pow(10.,-p.keys[c]*.5);if(active)value=op.apply(value);value=operator_tone(value,p);for(int c=0;c<3;c++)result[i*3+c]=value[c];}});
+  }else{
+- RGB mid,lo,hi;for(int c=0;c<3;c++){mid[c]=density_at(f,0,c,gamma);lo[c]=density_at(f,-.15,c,gamma);hi[c]=density_at(f,.15,c,gamma);}auto ref=read(mid),low=read(lo),high=read(hi);
++ const auto anchors=nominal_reference();auto ref=anchors[0],low=anchors[1],high=anchors[2];
+  if(useNoritsu)for(int c=0;c<3;c++){ref[c]=noritsu::density_code(c,ref[c]);low[c]=noritsu::density_code(c,low[c]);high[c]=noritsu::density_code(c,high[c]);}
+  RGB slopes;for(int c=0;c<3;c++)slopes[c]=std::max(useNoritsu?1.:.05,std::abs((high[c]-low[c])/.3));
+  parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){auto value=pixel_read(i);for(int c=0;c<3;c++)result[i*3+c]=useNoritsu?(noritsu::density_code(c,value[c])-ref[c])/slopes[c]:(ref[c]-value[c])/slopes[c];}});
+diff --git a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+index ffe54dd..a469e37 100644
+--- a/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
++++ b/native-android/engine/spektra-core/src/main/cpp/spektra.cpp
+@@ -2480,14 +2480,15 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
+ 
+     // 1) Load the film profile.
+     spk::Profile film;
+-    std::unique_ptr<spk::Profile> nikon_nominal;
++    std::unique_ptr<spk::Profile> receiver_nominal;
+     spk::NegativeSettings negative;
+     std::unique_ptr<spk::NegativeConverter> converter;
+     std::unique_ptr<spk::NegativeViewing> negative_viewing;
+     try {
+         film = load_engine_profile(eng, p->film_profile);
+         const auto receiver_mode=spk::outputs::read_params(p->experimental_json).mode;
+-        if(((receiver_mode=="nikon-scan"&&!film.monochrome)||spk::negpy::is_mode(receiver_mode))&&!film.is_positive())nikon_nominal=std::make_unique<spk::Profile>(film);
++        if(receiver_mode!="paper"&&receiver_mode!="negative"&&!film.is_positive())
++            receiver_nominal=std::make_unique<spk::Profile>(film);
+         spk::prepare_experimental_profile(film, p->experimental_json, true, p->density_curve_gamma);
+         negative=spk::negative_settings(p->experimental_json);
+         if(!p->use_scanner_lut)negative.use_lut=false;
+@@ -2868,7 +2869,7 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
+         }
+         spk::scan(film,sparams,density_cmy.data(),width,height,final_rgb->data());
+     }
+-    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, nikon_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
++    else if(!spk::outputs::scan(film, receiver, density_cmy.data(), width, height, final_rgb->data(), g, p->output_color_space, p->output_cctf_encoding!=0, sparams.lens_blur, sparams.unsharp_sigma, sparams.unsharp_amount, sparams.output_gamut_compress, sparams.gamut_knee_threshold, sparams.gamut_knee_limit, sparams.gamut_knee_power, receiver_nominal.get(),p->allow_gpu_scan!=0,one_shot_render(p)?nullptr:&eng->negpy_cache))
+         spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
+     else if(sparams.tone_curve.active) {
+         for(int i=0;i<npix;i++)for(int c=0;c<3;c++)(*final_rgb)[i*3+c]=sparams.tone_curve.apply(c,(*final_rgb)[i*3+c]);
+diff --git a/native-android/tools/negpy/CMakeLists.txt b/native-android/tools/negpy/CMakeLists.txt
+index 9fc1da4..1659db9 100644
+--- a/native-android/tools/negpy/CMakeLists.txt
++++ b/native-android/tools/negpy/CMakeLists.txt
+@@ -56,3 +56,14 @@ add_executable(slide_scan_probe slide_probe.cpp)
+ target_include_directories(slide_scan_probe PRIVATE "${CORE}")
+ target_link_libraries(slide_scan_probe PRIVATE scanner_oracle)
+ add_test(NAME positive_film_receivers COMMAND slide_scan_probe "${ASSETS}")
++
++add_executable(film_receiver_fidelity_probe "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/native-upstream/film_receiver_fidelity_probe.cpp")
++target_include_directories(film_receiver_fidelity_probe PRIVATE "${CORE}")
++target_link_libraries(film_receiver_fidelity_probe PRIVATE scanner_oracle)
++add_test(NAME film_receiver_fidelity COMMAND film_receiver_fidelity_probe "${ASSETS}")
++set_tests_properties(film_receiver_fidelity PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4")
++
++if(NEGPY_VULKAN)
++ add_test(NAME film_receiver_fidelity_vulkan COMMAND film_receiver_fidelity_probe "${ASSETS}" --gpu)
++ set_tests_properties(film_receiver_fidelity_vulkan PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4")
++endif()
+diff --git a/tests/native-upstream/CMakeLists.txt b/tests/native-upstream/CMakeLists.txt
+index 2ef0d0d..e96cbff 100644
+--- a/tests/native-upstream/CMakeLists.txt
++++ b/tests/native-upstream/CMakeLists.txt
+@@ -411,3 +411,14 @@ if(SPK_HOST_VULKAN)
+  add_test(NAME immutable_source_vulkan COMMAND immutable_source_probe "${SPK_ASSETS}" --gpu)
+  set_tests_properties(immutable_source_vulkan PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4" LABELS "vulkan")
+ endif()
++
++add_executable(film_receiver_fidelity_probe film_receiver_fidelity_probe.cpp)
++target_include_directories(film_receiver_fidelity_probe PRIVATE ${ROOT})
++target_link_libraries(film_receiver_fidelity_probe PRIVATE spektra_host)
++add_test(NAME film_receiver_fidelity COMMAND film_receiver_fidelity_probe "${SPK_ASSETS}")
++set_tests_properties(film_receiver_fidelity PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4" LABELS "cpu;lab;colour")
++
++if(SPK_HOST_VULKAN)
++ add_test(NAME film_receiver_fidelity_vulkan COMMAND film_receiver_fidelity_probe "${SPK_ASSETS}" --gpu)
++ set_tests_properties(film_receiver_fidelity_vulkan PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4" LABELS "vulkan;colour")
++endif()
+diff --git a/tests/native-upstream/film_receiver_fidelity_probe.cpp b/tests/native-upstream/film_receiver_fidelity_probe.cpp
+new file mode 100644
+index 0000000..548c5c8
+--- /dev/null
++++ b/tests/native-upstream/film_receiver_fidelity_probe.cpp
+@@ -0,0 +1,108 @@
++/* GPL-3.0-only. Film/receiver boundary invariants, not aesthetic targets. */
++#include "model/output_models.h"
++#include "spektra.h"
++#include "model/experimental.h"
++#include "gpu/vulkan_compute.h"
++#include <filesystem>
++#include <cstring>
++#include <fstream>
++#include <iostream>
++#include <sstream>
++#include <stdexcept>
++using namespace spk;
++static const std::vector<std::string> modes={"digital","auto-levels","lab-scan","noritsu-ls600","nikon-scan","negpy-frontier","negpy-nikon-ls5000","negpy-pakon"};
++static void require(bool ok,const std::string& why){if(!ok)throw std::runtime_error(why);}
++static double difference(const std::vector<float>& a,const std::vector<float>& b){require(a.size()==b.size(),"shape");double d=0;for(size_t i=0;i<a.size();i++)d=std::max(d,std::abs(double(a[i])-b[i]));return d;}
++static std::vector<float> densities(const Profile& f,double gamma=1){std::vector<float> d(33*3);for(int i=0;i<33;i++)for(int c=0;c<3;c++)d[i*3+c]=outputs::density_at(f,(i-16)*.025,c,gamma);return d;}
++static std::vector<float> receive(const Profile& f,const Profile& nominal,const std::vector<float>& d,const outputs::Params& p,double gamma=1,spk_color_space cs=SPK_CS_LINEAR_SRGB,bool encoded=false,bool allowGpu=false){
++ std::vector<float> out(d.size());require(outputs::scan(f,p,d.data(),int(d.size()/3),1,out.data(),gamma,cs,encoded,0,0,0,OutputGamutCompress::kOff,0,1,6,&nominal,allowGpu),"receiver "+p.mode);
++ for(float v:out)require(std::isfinite(v)&&v>=0&&v<=1,"nonfinite/out-of-range "+f.stock+" "+p.mode);return out;
++}
++static std::vector<float> run(spk_engine* e,const spk_image& input,spk_params p,bool tap=false,bool preview=false){spk_image out{};auto s=tap?spk_simulate_tap(e,&input,&p,"film_density_cmy",&out):preview?spk_simulate_preview(e,&input,&p,&out):spk_simulate(e,&input,&p,&out);require(s==SPK_OK,std::string("engine: ")+spk_last_error_message());std::vector<float> v(out.data,out.data+size_t(out.width)*out.height*3);spk_image_free(&out);return v;}
++int main(int argc,char**argv)try{
++ if(argc!=2&&!(argc==3&&std::string(argv[2])=="--gpu"))return 2;const std::string assets=argv[1];
++ if(argc==3){
++  require(gpu::available(),"actual Vulkan required");double worst=0;int cases=0;
++  const auto before=outputs::receiver_gpu_stats();
++  for(const auto& id:{"kodak_portra_400","kodak_gold_200","negs_harman_phoenix_200"}){
++   const auto nominal=load_profile_file(assets+"/profiles/"+id+".json");auto film=nominal;
++   prepare_experimental_profile(film,R"({"filmBaseActive":true,"filmBaseScale":1.2})",true,1.6);
++   const auto ramp=densities(nominal,1.6);std::vector<float> d(128*96*3);for(size_t i=0;i<d.size();i++)d[i]=ramp[i%ramp.size()];
++   for(const auto& mode:modes){outputs::Params p;p.mode=mode;p.automatic=false;p.look=0;
++    const auto expected=receive(film,nominal,d,p,1.6);
++    const auto actual=receive(film,nominal,d,p,1.6,SPK_CS_LINEAR_SRGB,false,true);
++    const double error=difference(expected,actual);worst=std::max(worst,error);require(error<2e-4,"CPU/GPU film transfer: "+std::string(id)+" "+mode);++cases;
++   }
++  }
++  const auto after=outputs::receiver_gpu_stats();require(after.frames>before.frames,"no spectral receiver dispatched on Vulkan");
++  std::cout<<"PASS CPU/GPU edited-stock receiver cases="<<cases<<" actual LED frames="<<after.frames-before.frames<<" worst_linear_error="<<worst<<'\n';return 0;
++ }
++int scanned=0,contracts=0,full=0,slides=0,transfers=0;
++ // A receiver consumes ALREADY developed physical densities. It must not infer
++ // and cancel the film gamma a second time, nor recalibrate away a base edit.
++ for(const auto& id:{"kodak_portra_400","kodak_gold_200","negs_ilford_hp5_plus_6p5min"}){
++  const auto nominal=load_profile_file(assets+"/profiles/"+id+".json");const auto d=densities(nominal);
++  for(const auto& mode:modes){outputs::Params p;p.mode=mode;p.automatic=false;p.look=0;
++   const auto baseline=receive(nominal,nominal,d,p);
++   require(baseline==receive(nominal,nominal,d,p,1.6),"receiver cancels film gamma: "+std::string(id)+" "+mode);
++   auto edited=nominal;for(auto& b:edited.base_density)b+=.15f;
++   require(difference(baseline,receive(edited,nominal,d,p))>.01,"receiver cancels film base: "+std::string(id)+" "+mode);
++   auto curveEdit=nominal;for(size_t i=0;i<curveEdit.density_curves.size();i++)curveEdit.density_curves[i]*=1.15f;
++   require(baseline==receive(curveEdit,nominal,d,p),"reference depends on edited film curves: "+std::string(id)+" "+mode);
++   for(int cs=0;cs<6;cs++){
++    const auto linear=receive(nominal,nominal,d,p,1,spk_color_space(cs),false);
++    const auto encoded=receive(nominal,nominal,d,p,1,spk_color_space(cs),true);
++    for(size_t i=0;i<linear.size();i++){
++     const double expected=cs==SPK_CS_LINEAR_SRGB?linear[i]:std::clamp(output_cctf_encode(spk_color_space(cs),linear[i]),0.,1.);
++     require(std::abs(encoded[i]-expected)<2e-6,"output transfer not applied once: "+std::string(id)+" "+mode);}
++    ++transfers;
++   }
++   ++contracts;
++  }
++ }
++ // Exercise the normalized OEM input adapter too; the OEM job/tables themselves
++ // are unmodified. At an unchanged density, UI gamma must not alter its result.
++ {
++  const auto f=load_profile_file(assets+"/profiles/kodak_portra_400.json");auto d=densities(f);
++  auto p=outputs::read_params(R"({"noritsuJobId":"ls600-g0t1-neutral-v1","outputModel":{"mode":"noritsu-ls600","autoSetup":false,"noritsuJobEnabled":true,"noritsuJobNormalize":true}})");
++  const auto v=receive(f,f,d,p);require(v==receive(f,f,d,p,1.6),"OEM normalized input cancels film gamma");
++  auto edited=f;for(auto& b:edited.base_density)b+=.15f;require(difference(v,receive(edited,f,d,p))>.01,"OEM normalized input cancels base");++contracts;
++ }
++ // Every bundled negative stock reaches each receiver with its own spectra and
++ // curves. No function is allowed to mutate an asset or substitute a stock.
++ for(const auto& path:std::filesystem::directory_iterator(assets+"/profiles")){
++  if(path.path().extension()!=".json")continue;std::ifstream in(path.path());std::stringstream text;text<<in.rdbuf();const auto j=json::parse(text.str());
++  if(j->at("info").at("stage").as_string()!="filming"||j->at("info").at("type").as_string()!="negative")continue;
++  const auto f=load_profile_file(path.path().string());const auto base=f.base_density,curves=f.density_curves;const auto d=densities(f);
++  for(const auto& mode:modes){outputs::Params p;p.mode=mode;p.automatic=false;const auto out=receive(f,f,d,p);double lo=1,hi=0;for(size_t i=0;i<out.size();i+=3){const double y=.2126*out[i]+.7152*out[i+1]+.0722*out[i+2];lo=std::min(lo,y);hi=std::max(hi,y);}require(hi-lo>.001,"collapsed stock: "+f.stock+" "+mode);++scanned;}
++  require(std::memcmp(base.data(),f.base_density.data(),base.size()*sizeof(float))==0&&std::memcmp(curves.data(),f.density_curves.data(),curves.size()*sizeof(float))==0,"receiver mutated stock: "+f.stock);
++ }
++ spk_engine* e=nullptr;require(spk_engine_create(assets.c_str(),&e)==SPK_OK,"create engine");struct Owner{spk_engine* e;~Owner(){spk_engine_destroy(e);}} owner{e};
++ const int w=33,h=16;std::vector<float> pixels(w*h*3);for(int y=0;y<h;y++)for(int x=0;x<w;x++)for(int c=0;c<3;c++)pixels[(y*w+x)*3+c]=float(.18*std::exp2((x-16)/8.)*(y<8?1:(c==0?.8:c==1?1.1:.6)));spk_image input{pixels.data(),w,h,SPK_CS_PROPHOTO};
++ spk_params p;spk_default_params(&p);p.scan_film=1;p.auto_exposure=0;p.grain_active=p.halation_active=p.dir_couplers_active=p.glare_active=0;p.scanner_unsharp[0]=p.scanner_unsharp[1]=0;p.preview_max_size=64;p.output_color_space=SPK_CS_LINEAR_SRGB;p.output_cctf_encoding=0;p.output_gamut_compress=int(OutputGamutCompress::kOff);
++ for(const auto& id:{"kodak_portra_400","kodak_gold_200","exp_kodak_portra_400","negs_harman_phoenix_200","negs_ilford_hp5_plus_6p5min","fujifilm_velvia_100"}){
++  p.film_profile=id;const auto nominal=load_profile_file(assets+"/profiles/"+id+".json");
++  for(bool edit:{false,true}){
++   p.density_curve_gamma=edit?1.6f:1.f;std::vector<float> common;
++   for(const auto& mode:modes){
++    const std::string json=std::string(R"({"spectralMethod":"arctic2026beta04","filmBaseActive":)")+(edit?"true":"false")+R"(,"filmBaseScale":1.2,"outputModel":{"mode":")"+mode+R"(","autoSetup":false,"look":0}})";p.experimental_json=json.c_str();
++    const auto density=run(e,input,p,true);if(common.empty())common=density;require(density==common,"scanner changed developed densities: "+std::string(id)+" "+mode);
++    const auto actual=run(e,input,p);require(difference(actual,run(e,input,p,false,true))==0,"preview/export "+std::string(id)+" "+mode);
++    if(!nominal.is_positive()){
++     auto edited=nominal;prepare_experimental_profile(edited,json.c_str(),true,p.density_curve_gamma);
++     const auto expected=receive(edited,nominal,density,outputs::read_params(json.c_str()),p.density_curve_gamma);
++     require(difference(actual,expected)<2e-6,"engine did not pass nominal stock: "+std::string(id)+" "+mode);
++    }
++    ++full;
++   }
++  }
++ }
++ // All 19 slides stay positive, including when a negative-only OEM/NegPy model
++ // is retained in the recipe. No inversion, negative LUT or second gamma.
++ for(const auto& path:std::filesystem::directory_iterator(assets+"/profiles")){
++  if(path.path().extension()!=".json")continue;const auto f=load_profile_file(path.path().string());if(!f.is_positive())continue;const auto id=path.path().stem().string();p.film_profile=id.c_str();p.density_curve_gamma=1;
++  p.experimental_json=R"({"spectralMethod":"arctic2026beta04","outputModel":{"mode":"digital","autoSetup":false}})";const auto reference=run(e,input,p);
++  for(const auto& mode:{"noritsu-ls600","nikon-scan","negpy-frontier","negpy-nikon-ls5000","negpy-pakon"}){const auto text=std::string(R"({"spectralMethod":"arctic2026beta04","outputModel":{"mode":")")+mode+R"(","autoSetup":false}})";p.experimental_json=text.c_str();require(reference==run(e,input,p),"slide inverted/negative profile applied: "+f.stock);++slides;}
++ }
++ std::cout<<"PASS receiver contracts="<<contracts<<" negative-stock receiver cases="<<scanned<<" full-pipeline cases="<<full<<" slide compatibility cases="<<slides<<" output-transfer cases="<<transfers<<'\n';
++}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
