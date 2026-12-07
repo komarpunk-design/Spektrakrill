@@ -221,4 +221,15 @@ class ScanWorkspaceUiTest {
         }
     }
 
+
+    @Test fun slideNoritsuExposesPositiveControlsAndKeepsNegaJobsInactive() {
+        s.filmProfile="fujifilm_velvia_100";s.useBuiltinFactoryNoritsuJob();show()
+        compose.onNodeWithText("Noritsu LS-600 · POSI / слайд").assertExists()
+        compose.onNodeWithText("Автоуровни слайда").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(s.labBoolean("outputModel.noritsuSlideAuto"));assertTrue(s.labBoolean("outputModel.noritsuJobEnabled")) }
+        compose.onNodeWithText("Профильные стадии Noritsu").assertDoesNotExist()
+        compose.onNodeWithText("Градация Noritsu",substring=true).performScrollTo().performClick()
+        compose.onNodeWithText("Таблица U/O").assertDoesNotExist()
+        compose.onNodeWithTag("scan-control-noritsuGamma").assertExists()
+    }
 }

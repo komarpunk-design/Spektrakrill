@@ -372,6 +372,13 @@ uint64_t gpu_scan_frames_rendered() {
 void scan(const Profile& film, const ScanningParams& params,
           const float* density_cmy, int width, int height, float* rgb_out) {
     ScopedStage _t_scan(STG_SCAN);  // whole stage (diagnostic; #146/#152)
+    const auto gpu_before = stage_timing_state().current.gpu_scan;
+    auto note_gpu_scan = [&] {
+        const auto& now = stage_timing_state().current.gpu_scan;
+        stage_timing_note_operator(STG_SCAN, true, "",
+            now.guard_ms - gpu_before.guard_ms, now.gpu_ms - gpu_before.gpu_ms,
+            now.readback_ms - gpu_before.readback_ms);
+    };
     const int npix = width * height;
     const int S = film.n_samples;  // == kSpectralSamples (81) for bundled profiles
     const ViewingIlluminant& viewing = film.resolved_viewing_illuminant
@@ -399,6 +406,7 @@ void scan(const Profile& film, const ScanningParams& params,
                                     static_cast<uint32_t>(npix), t.dye.data(),
                                     t.icmf.data(), t.m_engine, &gpu_integrity_failed)) {
             g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+            note_gpu_scan();
             // Tone curve post-pass: the CPU encode applies it on the same
             // display-referred, clipped values the GPU just produced. Inactive
             // (the default) is an identity, skipped.
@@ -552,7 +560,12 @@ void scan(const Profile& film, const ScanningParams& params,
         }
     }
     const bool gpu_lin_done = static_cast<bool>(lin_buf);
-    if (gpu_lin_done) g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+    if (gpu_lin_done) {
+        g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+        note_gpu_scan();
+    } else if (gpu_integrity_failed) {
+        stage_timing_note_operator(STG_SCAN, false, "gpu-integrity-fallback");
+    }
 
     // OPT-IN scanner 3D-LUT acceleration (params.use_lut, default false). Mirrors
     // scanning.py::_density_to_rgb routing the per-pixel cmy_to_log_xyz spectral
@@ -786,9 +799,9 @@ void scan(const Profile& film, const ScanningParams& params,
     // 6. CCTF encode + clip per pixel (scanning._apply_cctf_encoding_and_clip).
     //    When output_cctf_encoding is on, colour.RGB_to_RGB(cs, cs, "CAT02")
     //    applies the near-identity round-trip matrix *and* the per-space CCTF;
-    //    when off, neither is applied (only the clip). The clip preserves NaN
-    //    (np.clip semantics), which is load-bearing for Adobe RGB gamut
-    //    excursions where the gamma encode yields NaN for negative linear RGB.
+    //    when off, neither is applied (only the clip). Negative Adobe RGB
+    //    channels are mapped to zero at this final boundary, where fractional
+    //    gamma would otherwise produce NaN in saved images.
     const double* Mc = kRGB_to_RGB_CCTF[params.output_color_space];
     const spk_color_space cs = params.output_color_space;
     auto encode_pixel = [&](int p, const double* lin) {
@@ -799,7 +812,7 @@ void scan(const Profile& film, const ScanningParams& params,
                 double adapted = Mc[c * 3 + 0] * lin[0] +
                                  Mc[c * 3 + 1] * lin[1] +
                                  Mc[c * 3 + 2] * lin[2];
-                v = output_cctf_encode(cs, adapted);
+                v = output_cctf_encode_bounded(cs, adapted);
             } else {
                 v = lin[c];
             }

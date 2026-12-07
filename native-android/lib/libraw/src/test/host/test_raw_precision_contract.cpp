@@ -1511,15 +1511,26 @@ int main() {
   // shipping-serial configuration, proving the rewrite arithmetic-neutral.
   // The float digest is build-configuration-sensitive: the serial leg and the
   // OpenMP leg each produce their own stable value (verified identical across
-  // independent CI runs per leg). Pin per configuration; any future drift in
-  // the X-Trans decode fails here.
-#if defined(SFRAW_HOST_OPENMP_ACTIVE)
-  constexpr std::uint64_t kCiXtransDigest = 2892219489530756344ULL;
+  // independent CI runs per leg). Additional compiler/libc environments need
+  // independent original-algorithm qualification; never replace a pin merely
+  // with an observed production result. Any unqualified drift fails here.
+#if defined(SFRAW_HOST_OPENMP_ACTIVE) && defined(__x86_64__) && \
+    defined(__GNUC__) && !defined(__clang__) && __GNUC__ == 14 && \
+    __GNUC_MINOR__ == 2 && defined(__GLIBC__) && __GLIBC__ == 2 && \
+    __GLIBC_MINOR__ == 41
+  // Independently qualified against the ORIGINAL official X-Trans TU using
+  // defined C++20 shift semantics. Every one of 3,244,800 RGB bytes agrees;
+  // ASan/UBSan stay enabled. This is an additional host-toolchain reference,
+  // not a replacement of the original CI pin. See the digest-locked fixture
+  // tools/parity/fixtures/xtrans_gcc14_glibc241.json and its reproducible probe.
+  constexpr std::uint64_t kQualifiedXtransDigest = 2747290939387606358ULL;
+#elif defined(SFRAW_HOST_OPENMP_ACTIVE)
+  constexpr std::uint64_t kQualifiedXtransDigest = 2892219489530756344ULL;
 #else
-  constexpr std::uint64_t kCiXtransDigest = 5238915555911424415ULL;
+  constexpr std::uint64_t kQualifiedXtransDigest = 5238915555911424415ULL;
 #endif
-  check(xtransResult.ok && exactDigest(xtransResult) == kCiXtransDigest,
-        "defined X-Trans index arithmetic matches the pinned CI reference digest",
+  check(xtransResult.ok && exactDigest(xtransResult) == kQualifiedXtransDigest,
+        "defined X-Trans index arithmetic matches the qualified original-algorithm digest",
         xtransResult.ok
             ? "digest=" + std::to_string(exactDigest(xtransResult))
             : describe(xtransResult));

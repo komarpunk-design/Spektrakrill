@@ -1,6 +1,7 @@
 /* Spektrafilm virtual-receiver calibration, not an OEM scanner calibration. GPLv3. */
 #pragma once
 #include "model/noritsu_advanced.h"
+#include "runtime/prepared_cache.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -65,4 +66,11 @@ inline Reference calibrate(const advanced::Job& job) {
     }
     return result;
 }
+inline std::shared_ptr<const Reference> prepared(std::shared_ptr<const advanced::Job> job) {
+    if(!job)throw std::invalid_argument("Noritsu: missing calibration job");
+    // Owning keys prevent stale pointer reuse after an imported job is evicted.
+    static PreparedCache<std::shared_ptr<const advanced::Job>,Reference> cache(4);
+    return cache.get(job,[&]{return std::make_shared<Reference>(calibrate(*job));});
+}
+
 }

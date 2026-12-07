@@ -157,3 +157,18 @@ the APK also includes this integration source and the shared-library build input
 Lensfun is a separate shared library and can be rebuilt/replaced in an unsigned APK;
 re-sign that APK with your own key. No runtime integrity check prevents replacement.
 System NDK libc++ remains subject to Android NDK notices.
+
+## Noritsu positive-film controls (9.88)
+
+Original numerical POSI135 FilmLUT and matrix data are extracted from LS-600 /
+EZ Controller 6.5 CorrectServ IQGrp000/00000001. Full source-file hashes, installer
+hash and precise scope are recorded in `docs/upstream/noritsu/vendor_posi_135.json`.
+The deterministic extraction/checker and generated header are provided. No OEM
+DLL, executable or installer is distributed in the APK/source archive.
+
+Positive gamma/gradation uses the existing MIT noritsu-tool `make_gamma_curve2`
+port; the negative-only U/O operation and NEGA job are not applied. The floating
+neutral-axis POSI encoding/decoding, luminance-preserving tone adapter and delayed
+RGB clipping are Spektrafilm adaptations. They are not claimed to reproduce a
+complete POSI colour job or hardware sensor. Neutral settings are an exact bypass
+of the original spectral positive. Existing upstream MIT attribution is retained.

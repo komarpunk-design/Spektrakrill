@@ -61,11 +61,12 @@ uint16_t interpolate_u16(const Curve& y,const Curve& x,uint16_t code){
  const double value=interp(y,x,code);const double floor=std::floor(value),f=value-floor;
  return uint16_t(std::clamp(floor+((f>.5||(f==.5&&std::fmod(floor,2.)!=0))?1.:0.),0.,65535.));
 }
-Operator::Operator(const Controls& controls):c(controls){
+Operator::Operator(const Controls& controls):Operator(controls,false){}
+Operator::Operator(const Controls& controls,bool positive):c(controls){
  if(c.gradation()){
   Curve identity;for(int i=0;i<20;i++)identity[i]=tone_x[0][i];
   // Adapter: identity RGB code curve, not a captured scanner job calibration.
-  const auto y=make_nega_tone2(identity,identity,0x5f00,0x5f00,c.uo,c.low,c.mid,c.high);
+  const auto y=positive?make_gamma_curve2(identity,identity,c.low,c.mid,c.high):make_nega_tone2(identity,identity,0x5f00,0x5f00,c.uo,c.low,c.mid,c.high);
   lut.resize(65536);for(unsigned i=0;i<65536;i++)lut[i]=interpolate_u16(y,identity,uint16_t(i));
  }
 }

@@ -11,7 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
-internal val SLIDE_SCAN_RECEIVER_MODES = setOf("digital", "auto-levels", "lab-scan")
+internal val SLIDE_SCAN_RECEIVER_MODES = setOf("digital", "auto-levels", "lab-scan", "noritsu-ls600")
 internal fun slideScanReceiver(mode: String, reversal: Boolean): String =
     if (reversal && mode in SCAN_RECEIVER_MODES && mode !in SLIDE_SCAN_RECEIVER_MODES) "digital" else mode
 
@@ -20,9 +20,9 @@ internal val SCAN_RECEIVER_MODES = NEGPY_SCANNER_MODES + listOf("lab-scan", "nor
 internal val NORITSU_GRADATION_KEYS = listOf("noritsuGamma", "noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
 internal val NORITSU_INTEGER_KEYS = setOf("noritsuLow", "noritsuMid", "noritsuHigh", "noritsuUo")
 internal val NORITSU_COLOUR_KEYS = listOf("noritsuSaturation", "noritsuRed", "noritsuGreen", "noritsuBlue")
-internal val NORITSU_CORRECTION_KEYS = NORITSU_GRADATION_KEYS + NORITSU_COLOUR_KEYS + NORITSU_JOB_KEYS
+internal val NORITSU_CORRECTION_KEYS = NORITSU_GRADATION_KEYS + NORITSU_COLOUR_KEYS + NORITSU_JOB_KEYS + listOf("noritsuSlideAuto")
 internal val SCAN_CORRECTION_DEFAULTS: Map<String, Any> = linkedMapOf(
-    "autoSetup" to true, "look" to 1.0, "exposure" to 0.0,
+    "noritsuSlideAuto" to false, "autoSetup" to true, "look" to 1.0, "exposure" to 0.0,
     "cyan" to 0.0, "magenta" to 0.0, "yellow" to 0.0,
     "contrast" to 1.0, "blackPoint" to 0.0, "whitePoint" to 1.0,
     "noritsuGamma" to 1.0, "noritsuSaturation" to 1.0,
@@ -124,12 +124,12 @@ internal fun ScanWorkspace(s: ParamsState) {
     val mode = slideScanReceiver(storedMode, reversal)
     val noritsu = mode == "noritsu-ls600"
     val negpy = mode in NEGPY_SCANNER_MODES
-    val profileActive = noritsu && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
+    val profileActive = noritsu && !reversal && stock?.optBoolean("monochrome") != true && s.labBoolean("outputModel.noritsuJobEnabled")
     val monochrome = stock?.optBoolean("monochrome") == true
     val automatic = s.labValue("outputModel.autoSetup") as? Boolean ?: true
     val allModes = listOf(
         "lab-scan" to "Lab Scan · характер минилаба",
-        "noritsu-ls600" to "Noritsu LS-600 · реконструкция",
+        "noritsu-ls600" to if(reversal) "Noritsu LS-600 · POSI / слайд" else "Noritsu LS-600 · реконструкция",
         "nikon-scan" to "Nikon Scan · модель v2 (эксперимент)",
         "negpy-frontier" to "Fujifilm Frontier 350/370 · NegPy",
         "negpy-nikon-ls5000" to "Nikon Coolscan LS-5000 · Nikon Scan 4 / NegPy",
@@ -173,10 +173,11 @@ internal fun ScanWorkspace(s: ParamsState) {
         ScanSlider(s, "exposure", "Яркость скана · EV")
         if(reversal) ScanGroup("slide-info", "О режимах слайда", false) {
             LabNote("Digital Reference сохраняет спектральную цветопередачу плёнки. Auto Levels подбирает общие уровни кадра; Lab Scan добавляет существующую обработку готового позитива Fotufilm. Экспозиция, цвет, тон и детализация применяются до выходного кодирования.")
-            LabNote("Импортированные аппаратные профили NegPy, Nikon v2 и Noritsu NEGA135 рассчитаны на негатив. Они не подменяют E-6-профиль: для слайда используется Digital Reference. Сохранённые модель и параметры снова применятся при выборе негативной плёнки.")
+            LabNote("Noritsu POSI сохраняет прямую спектральную цветопередачу слайда. Гамма и градация работают в позитивном кодировании POSI; нейтральные значения не меняют цвет и контраст плёнки. Профили NEGA135, NegPy и Nikon v2 предназначены для негатива; их данные сохраняются для возврата к негативной плёнке.")
         }
+        if(noritsu&&reversal) SwitchRow("Автоуровни слайда",s.labBoolean("outputModel.noritsuSlideAuto"),{s.setLab("outputModel.noritsuSlideAuto",it)},"Общие уровни по яркости без поканального автобаланса. Выключено по умолчанию для сохранения тональности плёнки.",parameterPath="outputModel.noritsuSlideAuto")
         if (profileActive) LabNote("Используется цветовой тракт задания. Старый автоподбор адаптера сохранён, но не применяется. EV и CMY здесь работают после выхода из профильного RGB.")
-        else if (negpy || mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !monochrome)) {
+        else if (negpy || mode == "lab-scan" || mode == "nikon-scan" && !monochrome || (noritsu && !reversal && !monochrome)) {
             SwitchRow(if (negpy) "Автоэкспозиция NegPy" else if (mode=="nikon-scan") "Автоэкспозиция Nikon" else if (noritsu) "Автоподбор адаптера" else "Автоподбор кадра", automatic, { s.setLab("outputModel.autoSetup", it) },
                 if(negpy)"Мера по детализированным участкам: отсечение 5%, среднее и середина диапазона; сила 20%, ограничение ±0,12. Один опорный контекст для предпросмотра, лупы и полного экспорта. Баланс виртуального негатива задан нейтральной шкалой выбранной плёнки."
                 else if(reversal) "Единые уровни по яркости кадра (0,5–99,5%), без поканального автобаланса. Опорные уровни одинаковы для предпросмотра, лупы и полос экспорта. Выключите для фиксированной серии."
@@ -198,10 +199,10 @@ internal fun ScanWorkspace(s: ParamsState) {
         }
         if(mode=="nikon-scan")LabNote(if(monochrome)"Для ч/б применяется нейтральный Digital Reference: модель Nikon обучена на цветном негативе." else "Открытая модель Nikonlook-v2: матрица и поканальные кривые; вход согласован с выбранной плёнкой по всей нейтральной тоновой шкале, включая тени и света. Вход виртуальной плёнки — адаптация Spektrafilm, не измеренный сенсор Coolscan. Не точная копия Nikon Scan и не управление физическим сканером. Автоэкспозиция меняет только общую яркость.")
         if (noritsu) {
-            LabNote("Частичная реконструкция LS-600: таблицы Noritsu; приёмник и автоподбор — наша адаптация.")
+            LabNote(if(reversal) "POSI: позитивный тракт без инверсии. Кодирование из оригинального банка LS-600; спектральное считывание и сохранение цветности — адаптация Spektrafilm. Это не полный заводской профиль сканера." else "Частичная реконструкция LS-600: таблицы Noritsu; приёмник и автоподбор — наша адаптация.")
             if (monochrome) OutlinedButton(onClick = { s.chooseScanReceiver("lab-scan") }) { Text("Использовать Lab Scan для ч/б") }
         }
-        if (noritsu && !monochrome) ScanGroup("noritsu-job", "Профильные стадии Noritsu", NORITSU_JOB_KEYS.any { s.scanValueChanged(it) }) { NoritsuJobControls(s) }
+        if (noritsu && !monochrome && !reversal) ScanGroup("noritsu-job", "Профильные стадии Noritsu", NORITSU_JOB_KEYS.any { s.scanValueChanged(it) }) { NoritsuJobControls(s) }
         ScanGroup("tone", "Тон и уровни", toneKeys.any { s.scanValueChanged(it) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if(negpy)LabNote("Контраст меняет наклон оригинальной кривой NegPy через ISO-R (115 / значение, диапазон 50–180). Чёрная и белая точки — отдельная ручная коррекция после таблицы. Дополнительная кривая Lab Scan не применяется.")
@@ -226,15 +227,17 @@ internal fun ScanWorkspace(s: ParamsState) {
                     LabNote("Три участка кривой регулируются независимо. 100% сохраняет наклон; гамма меняет полутона. Это правки готового позитива — параметры проявки сохраняются.")
                     ScanSlider(s, "noritsuGamma")
                     listOf("noritsuLow", "noritsuMid", "noritsuHigh").forEach { ScanSlider(s, it) }
+                    if(!reversal) {
                     val uo = s.labNumber("outputModel.noritsuUo").coerceIn(0f, 3f).toInt()
                     Dropdown("Таблица U/O", uo, listOf(0,1,2,3), { if (it == 0) "Выключена" else "Исходная таблица $it" }, { s.setLab("outputModel.noritsuUo", it) })
                     LabNote("U/O изменяет нижнюю часть кривой. Автоподбор кадра и экспозицию плёнки не переключает.")
-                    TextButton(onClick = { s.clearScanValues(NORITSU_GRADATION_KEYS) }) { Text("Сбросить градацию Noritsu") }
+                    } else LabNote("U/O, Film Sharp, Local Auto Contrast и импортированные NEGA-профили сохраняются для негатива. Подтверждённого полного POSI-задания для этих стадий пока нет.")
+                    TextButton(onClick = { s.clearScanValues(if(reversal)NORITSU_GRADATION_KEYS.filterNot{it=="noritsuUo"}else NORITSU_GRADATION_KEYS) }) { Text("Сбросить градацию Noritsu") }
                 }
             }
             ScanGroup("noritsu-colour", "Цвет Noritsu", NORITSU_COLOUR_KEYS.any { s.scanValueChanged(it) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LabNote(if(profileActive) "EV, CMY и RGB-множители правят результат после цветового тракта задания. Эти операторские поправки не меняют импортированные таблицы." else "RGB-множители меняют цвет готового позитива; CMY выше изменяет приёмник до тональной кривой. Поправки применяются последовательно.")
+                    LabNote(if(reversal) "CMY и усиление RGB меняют цвет слайда. Градация сохраняет цветность; насыщенность управляется отдельно. Выходной охват и кодирование применяются один раз после этих настроек." else if(profileActive) "EV, CMY и RGB-множители правят результат после цветового тракта задания. Эти операторские поправки не меняют импортированные таблицы." else "RGB-множители меняют цвет готового позитива; CMY выше изменяет приёмник до тональной кривой. Поправки применяются последовательно.")
                     NORITSU_COLOUR_KEYS.forEach { ScanSlider(s, it) }
                     TextButton(onClick = { s.clearScanValues(NORITSU_COLOUR_KEYS) }) { Text("Сбросить цвет Noritsu") }
                 }

@@ -23,6 +23,7 @@ class Operator {
  std::vector<uint16_t> lut;
  public:
  explicit Operator(const Controls& controls);
+ Operator(const Controls& controls, bool positive);
  RGB apply(RGB value) const;
 };
 }

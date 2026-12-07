@@ -113,6 +113,14 @@ const ViewingIlluminant& require_viewing_illuminant(
 // `spow` is sign-preserving (sign(L)*pow(|L|,e)); Adobe's plain pow is NOT.
 double output_cctf_encode(spk_color_space cs, double linear);
 
+// Final bounded-image encoding, after all film, exposure, colour and gamut ops.
+// Adobe's fractional gamma is undefined for negative out-of-gamut channels.
+// They become display black here instead of NaN; linear intermediates and the
+// original mathematical CCTF above retain their documented domain behaviour.
+inline double output_cctf_encode_bounded(spk_color_space cs, double linear) {
+    return cs == SPK_CS_ADOBE_RGB && linear < 0.0 ? 0.0 : output_cctf_encode(cs, linear);
+}
+
 }  // namespace spk
 
 #endif  // SPK_MODEL_COLOR_OUTPUT_H

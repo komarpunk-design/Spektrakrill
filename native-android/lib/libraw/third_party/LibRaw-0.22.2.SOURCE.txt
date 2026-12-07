@@ -1,0 +1,11 @@
+Original corresponding source for the distributed LGPL-2.1-only LibRaw backend.
+Upstream release: https://www.libraw.org/data/LibRaw-0.22.2.tar.gz
+SHA-256: de86b035655accff8d4010f1a221fdf50d353cb7b1422ba26f14a0db92612cfa
+Bytes: 1682962
+
+The archive is unmodified. Spektrafilm's modifications are the audited numbered
+patches in ../patches, applied by ../cmake/LibRawVendor.cmake. Upstream license
+texts/copyright are inside this archive and in the packaged third_party/libraw
+assets. The authoritative release resolver still verifies the official URL and
+SHA-256. This copy also supplies the offline X-Trans qualification tool and
+complete corresponding-source distribution; it is not an APK asset.

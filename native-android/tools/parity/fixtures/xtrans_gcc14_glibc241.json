@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "compiler": "GCC 14.2.0",
+  "libc": "glibc 2.41",
+  "platform": "Linux x86_64",
+  "openmp": true,
+  "libraw": "0.22.2",
+  "original_archive_sha256": "de86b035655accff8d4010f1a221fdf50d353cb7b1422ba26f14a0db92612cfa",
+  "original_xtrans_source_sha256": "deeffbce4499eba3f3557174e2833f32db6facf782ad6d1c59bc61c7571085a1",
+  "float32_rgb_bytes": 3244800,
+  "float32_rgb_sha256": "57a502820a026bf12cdb8f37ec256899236c98572f6c4e565c137ea154ee4fcf",
+  "fnv1a64": 2747290939387606358,
+  "qualification": "Every output byte matches the original official xtrans_interpolate TU compiled with defined C++20 signed shifts; production retains audited C++17 patch 0024. ASan/UBSan enabled. This adds a toolchain-qualified pin; original CI/serial pins remain."
+}

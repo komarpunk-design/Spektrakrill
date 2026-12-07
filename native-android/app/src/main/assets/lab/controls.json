@@ -92,7 +92,8 @@
       "noritsuJobNormalize": false,
       "noritsuLocalContrast": false,
       "noritsuFilmSharp": false,
-      "noritsuHueSat": false
+      "noritsuHueSat": false,
+      "noritsuSlideAuto": false
     }
   },
   "controls": [
@@ -952,6 +953,17 @@
       "max": 0,
       "step": 0,
       "help": "Параметризованная стадия noritsu-tool. Для включения нужен проверенный комплект исходных таблиц задания."
+    },
+    {
+      "path": "outputModel.noritsuSlideAuto",
+      "group": "output",
+      "label": "Автоуровни слайда Noritsu",
+      "kind": "switch",
+      "default": false,
+      "min": 0,
+      "max": 0,
+      "step": 0,
+      "help": "Общие уровни по яркости слайда без поканального автобаланса. По умолчанию выключены для сохранения тональности плёнки."
     }
   ]
 }

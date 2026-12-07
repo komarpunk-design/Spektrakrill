@@ -422,3 +422,6 @@ if(SPK_HOST_VULKAN)
  add_test(NAME film_receiver_fidelity_vulkan COMMAND film_receiver_fidelity_probe "${SPK_ASSETS}" --gpu)
  set_tests_properties(film_receiver_fidelity_vulkan PROPERTIES ENVIRONMENT "SPK_NUM_THREADS=4" LABELS "vulkan;colour")
 endif()
+
+add_test(NAME cpu_output_spaces COMMAND test_output_spaces
+ "${SPK_ASSETS}/profiles/kodak_portra_400.json" "${SPK_GOLDENS}/scan_portra" "${ROOT}/tests")

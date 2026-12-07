@@ -4,7 +4,7 @@ import argparse,ctypes as C,time,json,resource,hashlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
-ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--library',type=Path,required=True);ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--gpu',action='store_true');ap.add_argument('--mode',default='negpy-pakon');ap.add_argument('--stock',default='kodak_portra_400');a=ap.parse_args();r=a.output;r.mkdir(parents=True,exist_ok=True);lib=C.CDLL(str(a.library.resolve()));F=np.ctypeslib.ndpointer(np.float32,flags='C_CONTIGUOUS');I=np.ctypeslib.ndpointer(np.int32,flags='C_CONTIGUOUS')
+ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--library',type=Path,required=True);ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2]);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--gpu',action='store_true');ap.add_argument('--mode',default='negpy-pakon');ap.add_argument('--stock',default='kodak_portra_400');ap.add_argument('--recipe',type=Path,help='Optional explicit recipe for active-control full-resolution checks');a=ap.parse_args();r=a.output;r.mkdir(parents=True,exist_ok=True);lib=C.CDLL(str(a.library.resolve()));F=np.ctypeslib.ndpointer(np.float32,flags='C_CONTIGUOUS');I=np.ctypeslib.ndpointer(np.int32,flags='C_CONTIGUOUS')
 lib.scanner_render.argtypes=[C.c_char_p,F,C.c_int,C.c_int,C.c_char_p,C.c_char_p,C.c_char_p,C.c_int,C.c_int,C.c_int,F,I];lib.spk_last_error_message.restype=C.c_char_p
 w,h=6200,4200
 source=np.empty((h,w,3),np.float32)
@@ -12,7 +12,9 @@ source[:,:,0]=np.linspace(.01,.8,w);source[:,:,1]=np.linspace(.01,.8,h)[:,None];
 out=np.empty_like(source);shape=np.zeros(2,np.int32);before=lib.spk_band_render_bands();start=time.monotonic()
 assets=str(a.root/'engine/spektra-core/src/main/assets/spektra').encode()
 timings=None
-recipe=json.dumps({'outputModel':{'mode':a.mode}}).encode();stock=a.stock.encode();gpu_before=lib.spk_gpu_scan_frames()
+settings=json.loads(a.recipe.read_text()) if a.recipe else {'outputModel':{'mode':a.mode}}
+assert settings.get('outputModel',{}).get('mode')==a.mode, 'Recipe mode must match --mode'
+recipe=json.dumps(settings).encode();stock=a.stock.encode();gpu_before=lib.spk_gpu_scan_frames()
 if a.gpu:
  lib.audit_create.argtypes=[C.c_char_p];lib.audit_create.restype=C.c_void_p;lib.audit_destroy.argtypes=[C.c_void_p]
  lib.audit_render.argtypes=[C.c_void_p,F,C.c_int,C.c_int,C.c_char_p,C.c_char_p,C.c_int,C.c_int,F,I,C.c_void_p]

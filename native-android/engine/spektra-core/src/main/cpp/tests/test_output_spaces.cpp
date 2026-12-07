@@ -19,10 +19,10 @@
  * tests/gen_output_spaces_ref.py). Reports max_abs / rms and PASS/FAIL against
  * max_abs <= 1e-4, rms <= 1e-5.
  *
- * NaN handling: Adobe RGB's gamma encode produces NaN wherever the linear RGB
- * goes negative (gamut excursions), and np.clip preserves NaN. The C++ mirrors
- * this; the comparison therefore (a) requires the NaN layout to match exactly
- * and (b) measures max_abs/rms over the finite entries only.
+ * The original oracle yields NaN for negative Adobe RGB gamma. The bounded
+ * image output must return exactly zero for those samples; every finite
+ * reference sample retains the original error tolerances. The pure CCTF
+ * keeps its mathematical NaN contract, separately checked below.
  *
  * Build (host):
  *   g++ -std=c++17 -O2 \
@@ -44,6 +44,7 @@
 
 #include "profiles/profile.h"
 #include "runtime/stages/scanning.h"
+#include "model/color_output.h"
 #include "spektra.h"
 
 namespace {
@@ -73,6 +74,13 @@ const SpaceCase kCases[] = {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (!std::isnan(spk::output_cctf_encode(SPK_CS_ADOBE_RGB, -0.1)) ||
+        spk::output_cctf_encode_bounded(SPK_CS_ADOBE_RGB, -0.1) != 0.0 ||
+        spk::output_cctf_encode_bounded(SPK_CS_ADOBE_RGB, 0.18) !=
+            spk::output_cctf_encode(SPK_CS_ADOBE_RGB, 0.18)) {
+        std::fprintf(stderr, "Adobe RGB final boundary / pure CCTF contract failed\n");
+        return 1;
+    }
     std::string profile_path = argc > 1 ? argv[1] : kProfilePath;
     std::string golden_dir = argc > 2 ? argv[2] : kGoldenDir;
     std::string ref_dir = argc > 3 ? argv[3] : kRefDir;
@@ -118,6 +126,13 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < rgb.size(); ++i) {
             bool a_nan = std::isnan(rgb[i]);
             bool b_nan = std::isnan(gold.data[i]);
+            // The original mathematical oracle preserves NaN for negative
+            // Adobe RGB gamma. A bounded image now clips that undefined final
+            // channel to black; every finite oracle sample stays unchanged.
+            if (b_nan && sc.cs == SPK_CS_ADOBE_RGB) {
+                if (rgb[i] != 0.0f) ++nan_layout_mismatch;
+                continue;
+            }
             if (a_nan != b_nan) ++nan_layout_mismatch;
             if (a_nan) ++nan_count;
             if (a_nan || b_nan) continue;
@@ -176,6 +191,10 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < rgb.size(); ++i) {
                 const bool a_nan = std::isnan(rgb[i]);
                 const bool b_nan = std::isnan(gold.data[i]);
+                if (b_nan && sc.cs == SPK_CS_ADOBE_RGB) {
+                    if (rgb[i] != 0.0f) ++nan_layout_mismatch;
+                    continue;
+                }
                 if (a_nan != b_nan) ++nan_layout_mismatch;
                 if (a_nan || b_nan) continue;
                 const double d = std::fabs(static_cast<double>(rgb[i]) -

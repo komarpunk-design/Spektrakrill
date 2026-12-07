@@ -11,6 +11,7 @@
 #include "model/noritsu_operators.h"
 #include "model/noritsu_advanced.h"
 #include "model/noritsu_job_input.h"
+#include "model/noritsu_positive.h"
 #include "model/nikon_scan.h"
 #include "model/negpy_scanner.h"
 #include "model/nikon_virtual_calibration.h"
@@ -46,7 +47,7 @@ inline RGB finish(RGB rgb,double strength=1,bool chromatic=true,double floor=0){
  return {4.0767416621*ll-3.3077115913*mm+.2309699292*ss,-1.2684380046*ll+2.6097574011*mm-.3413193965*ss,-.0041960863*ll-.7034186147*mm+1.707614701*ss};
 }
 inline thread_local double* frame_context_capture=nullptr;
-struct Params {double frameScale=std::nan(""),frameShift=std::nan("");std::string mode="paper";bool automatic=true;double exposure=0,look=1;RGB keys={0,0,0};double contrast=1,black=0,white=1;noritsu::Controls noritsu;bool jobEnabled=false,local=false,sharp=false,hue=false,jobNormalize=false;std::shared_ptr<const noritsu::advanced::Job> job;};
+struct Params {double frameScale=std::nan(""),frameShift=std::nan("");std::string mode="paper";bool automatic=true,slideAutomatic=false;double exposure=0,look=1;RGB keys={0,0,0};double contrast=1,black=0,white=1;noritsu::Controls noritsu;bool jobEnabled=false,local=false,sharp=false,hue=false,jobNormalize=false;std::shared_ptr<const noritsu::advanced::Job> job;};
 inline Params read_params_uncached(const char* text){Params p;if(!text||!*text)return p;auto j=parse_lab_json(text);if(j->has("workflow")){auto route=j->at("workflow").as_string();if(route=="negative-clear"||route=="negative-print")return p;}if(!j->has("outputModel"))return p;auto& o=j->at("outputModel");if(!o.is_object())return p;
  if(o.has("mode")){auto s=o.at("mode").as_string();if(s!="paper"&&s!="negative"&&s!="digital"&&s!="auto-levels"&&s!="lab-scan"&&s!="noritsu-ls600"&&s!="nikon-scan"&&!negpy::is_mode(s))throw std::runtime_error("Unknown output model");p.mode=s;}
  auto num=[&](const char* key,double fallback,double low,double high){if(!o.has(key))return fallback;double v=o.at(key).as_number();if(!std::isfinite(v))throw std::runtime_error("Nonfinite output control");return clamp(v,low,high);};
@@ -58,7 +59,7 @@ inline Params read_params_uncached(const char* text){Params p;if(!text||!*text)r
  p.noritsu.gains={num("noritsuRed",1,.25,4),num("noritsuGreen",1,.25,4),num("noritsuBlue",1,.25,4)};
  auto flag=[&](const char* key){if(!o.has(key))return false;if(o.at(key).type!=json::Type::Bool)throw std::invalid_argument("Noritsu stage toggle must be Boolean");return o.at(key).boolean;};
  p.jobEnabled=flag("noritsuJobEnabled");p.local=flag("noritsuLocalContrast");p.sharp=flag("noritsuFilmSharp");p.hue=flag("noritsuHueSat");
- p.jobNormalize=flag("noritsuJobNormalize");
+ p.jobNormalize=flag("noritsuJobNormalize");p.slideAutomatic=flag("noritsuSlideAuto");
  if(j->has("noritsuJob")&&j->has("noritsuJobId"))throw std::invalid_argument("Noritsu: ambiguous job source");
  if(p.mode=="noritsu-ls600"&&p.jobEnabled){if(j->has("noritsuJobId"))p.job=noritsu::advanced::builtin_job(j->at("noritsuJobId").as_string());else {if(!j->has("noritsuJob"))throw std::invalid_argument("Noritsu: import original job parameters first");p.job=noritsu::advanced::read_job(j->at("noritsuJob"));}}
  return p;}
@@ -89,14 +90,13 @@ inline RGB operator_tone(RGB value,const Params& p) {
  if(p.black!=0 || p.white!=1)for(double& c:value)c=(c-p.black)/(p.white-p.black);
  return value;
 }
-// Only these generic receivers have a positive-film input contract. OEM/NegPy
-// negative profiles are retained in recipes, but resolve explicitly to Digital
-// Reference for a slide (matching NegPy's E-6 compatibility rule).
+// Generic receivers and the explicit Noritsu POSI control path accept slides.
+// Negative-only hardware jobs/NegPy tables are retained but are not applied.
 inline std::string positive_mode(const std::string& mode) {
- return mode=="lab-scan"||mode=="auto-levels"?mode:"digital";
+ return mode=="lab-scan"||mode=="auto-levels"||mode=="noritsu-ls600"?mode:"digital";
 }
 inline bool positive_automatic(const Params& p) {
- return p.mode=="auto-levels"||(p.mode=="lab-scan"&&p.automatic);
+ return p.mode=="auto-levels"||(p.mode=="lab-scan"&&p.automatic)||(p.mode=="noritsu-ls600"&&p.slideAutomatic);
 }
 struct PositiveFrame {bool active=false;double scale=1,shift=0;};
 inline thread_local PositiveFrame positive_frame;
@@ -113,9 +113,10 @@ struct PositiveScan {
  // frame on the owning thread before dispatch instead of re-metering each tile.
  PositiveFrame frame=positive_frame;
  double* capture=frame_context_capture;
- explicit PositiveScan(Params value,bool bw=false):p(std::move(value)),monochrome(bw){}
+ std::shared_ptr<const noritsu::PositiveOperator> noritsuPositive;
+ explicit PositiveScan(Params value,bool bw=false):p(std::move(value)),monochrome(bw){if(p.mode=="noritsu-ls600"&&!monochrome)noritsuPositive=noritsu::positive_operator(p.noritsu);}
  bool needed()const {
-  return positive_automatic(p)||(p.mode=="lab-scan"&&p.look>0)||p.exposure!=0||
+  return (noritsuPositive&&noritsuPositive->active())||positive_automatic(p)||(p.mode=="lab-scan"&&p.look>0)||p.exposure!=0||
    p.keys!=RGB{0,0,0}||p.contrast!=1||p.black!=0||p.white!=1;
  }
  static std::array<double,9> inverse_matrix(const double* m) {
@@ -162,6 +163,7 @@ struct PositiveScan {
    if(scale!=1||shift!=0){const double y=luma(value);const double adjusted=std::max(0.,y*scale+shift);if(y>1e-12)for(double& c:value)c*=adjusted/y;}
    for(int c=0;c<3;c++)value[c]*=gain[c];
    if(p.mode=="lab-scan")value=finish(value,p.look,!self.monochrome);
+   if(self.noritsuPositive)value=self.noritsuPositive->apply(value);
    value=operator_tone(value,p);
    if(!srgb)value=transform(from_srgb.data(),viewing.xyz_to_rgb[cs],value);
    for(int c=0;c<3;c++)image[i*3+c]=value[c];
@@ -241,11 +243,11 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
   if(!p.job)throw std::invalid_argument("Noritsu: missing job parameters");
   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){auto value=pixel_read(i);for(int c=0;c<3;c++)result[i*3+c]=noritsu::density_code(c,value[c]);}});
   if(p.jobNormalize) {
-   const auto target=noritsu::input::calibrate(*p.job);
+   const auto target=noritsu::input::prepared(p.job);
    const auto anchors=nominal_reference();
    auto reference=anchors[0],low=anchors[1],high=anchors[2];
    RGB inputSlope;for(int c=0;c<3;c++){reference[c]=noritsu::density_code(c,reference[c]);inputSlope[c]=std::max(1.,std::abs(noritsu::density_code(c,high[c])-noritsu::density_code(c,low[c]))/.3);if(!std::isfinite(inputSlope[c]))throw std::runtime_error("Noritsu: invalid film reference");}
-   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++)for(int c=0;c<3;c++)result[i*3+c]=float(target.middle[c]+(result[i*3+c]-reference[c])*target.slope[c]/inputSlope[c]);});
+   parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++)for(int c=0;c<3;c++)result[i*3+c]=float(target->middle[c]+(result[i*3+c]-reference[c])*target->slope[c]/inputSlope[c]);});
   }
   noritsu::advanced::process(result,w,h,*p.job,p.local,p.sharp,p.hue);
   const noritsu::Operator op(p.noritsu);const bool active=p.noritsu.active();
@@ -298,12 +300,12 @@ inline bool scan(const Profile& f,const Params& p,const float* density,int w,int
    }
   });
   optics();
-  parallel_for(0,count,[&](int begin,int end){for(int i=begin*3;i<end*3;i++)result[i]=clamp(encoded&&cs!=SPK_CS_LINEAR_SRGB?output_cctf_encode(cs,result[i]):result[i]);});
+  parallel_for(0,count,[&](int begin,int end){for(int i=begin*3;i<end*3;i++)result[i]=clamp(encoded&&cs!=SPK_CS_LINEAR_SRGB?output_cctf_encode_bounded(cs,result[i]):result[i]);});
   return true;
  }
  optics();
 
- parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){RGB xyz={0,0,0},v={0,0,0};for(int c=0;c<3;c++)for(int k=0;k<3;k++)xyz[c]+=toXYZ[c*3+k]*result[i*3+k];for(int c=0;c<3;c++)for(int k=0;k<3;k++)v[c]+=kXYZ_to_RGB[cs][c*3+k]*xyz[k];for(int c=0;c<3;c++)result[i*3+c]=clamp(encoded&&cs!=SPK_CS_LINEAR_SRGB?output_cctf_encode(cs,v[c]):v[c]);}});
+ parallel_for(0,count,[&](int begin,int end){for(int i=begin;i<end;i++){RGB xyz={0,0,0},v={0,0,0};for(int c=0;c<3;c++)for(int k=0;k<3;k++)xyz[c]+=toXYZ[c*3+k]*result[i*3+k];for(int c=0;c<3;c++)for(int k=0;k<3;k++)v[c]+=kXYZ_to_RGB[cs][c*3+k]*xyz[k];for(int c=0;c<3;c++)result[i*3+c]=clamp(encoded&&cs!=SPK_CS_LINEAR_SRGB?output_cctf_encode_bounded(cs,v[c]):v[c]);}});
  return true;
 }
 }}
