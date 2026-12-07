@@ -1,0 +1,3 @@
+# Preserve upstream license texts and generated original Lensfun header verbatim.
+native-android/lib/lensfun/src/main/assets/third_party/lensfun/** -whitespace
+native-android/lib/lensfun/src/main/cpp/vendor/lensfun.h -whitespace

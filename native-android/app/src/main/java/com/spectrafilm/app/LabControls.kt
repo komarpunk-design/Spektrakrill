@@ -154,7 +154,7 @@ internal fun labParameterBuckets(group:String,values:List<JSONObject>):List<Pair
             scope.launch {
                 try {
                     val result=withContext(Dispatchers.Default) {
-                        val request=SourceDecodeRequest(ctx.applicationContext,sourceUri,if(isRaw)SourceKind.RAW else SourceKind.PHOTO,false,snapshot.rawImport.rawWhiteBalance,snapshot.rawImport.rawTemperature,snapshot.rawImport.rawTint,SourceRotation.NONE,snapshot.look.creativeWbTemp,snapshot.look.creativeWbTint,false,profile)
+                        val request=SourceDecodeRequest(ctx.applicationContext,sourceUri,if(isRaw)SourceKind.RAW else SourceKind.PHOTO,false,snapshot.rawImport.rawWhiteBalance,snapshot.rawImport.rawTemperature,snapshot.rawImport.rawTint,SourceRotation.NONE,snapshot.look.creativeWbTemp,snapshot.look.creativeWbTint,false,profile,lensCorrections=snapshot.input.lensCorrections)
                         decodeSourceRequest(request,640,Dispatchers.IO).image.use { image->image.acquireDataLease().use{lease->
                             val f=lease.data.asFloatBuffer();val n=minOf(1500,image.width*image.height);val samples=FloatArray(n*3)
                             for(i in 0 until n) {val at=(i.toLong()*image.width*image.height/n).toInt()*3;for(c in 0..2)samples[i*3+c]=f.get(at+c)}

@@ -107,6 +107,7 @@ internal fun EditorPreviewEffects(
                 rotationDegrees = rotation.degrees, maxEdge = fullEdge,
                 hotPixels = state.rawHotPixels, chromaNoise = state.rawChromaNoise,
                 straightenDegrees = state.straightenDegrees,
+                lensCorrections = state.lensCorrections,
             ),
         )
     }
@@ -149,7 +150,7 @@ internal fun EditorPreviewEffects(
 
     // AI skin masks (SkinFields.kt): bind renders to this photo's skin, and find it once a skin
     // mask exists. Activation runs in composition so no render of a new photo sees the old field.
-    val skinKey = SkinSourceKey(sourceUri?.toString(), sourceKind.name, rotation.degrees, state.straightenDegrees)
+    val skinKey = SkinSourceKey(sourceUri?.toString(), sourceKind.name, rotation.degrees, state.straightenDegrees, state.lensCorrections)
     // Keyed side effect run once per key in composition; returns the key so remember
     // holds a value rather than Unit (lint RememberReturnType).
     remember(skinKey) { SkinFields.activate(skinKey); skinKey }
@@ -260,7 +261,7 @@ internal fun EditorPreviewEffects(
     // add a post-engine control you must add it to ALL THREE effects below.
     LaunchedEffect(snapshot, sourceUri, sourceKind, rotation,
         state.rawWhiteBalance, state.rawTemperature, state.rawTint,
-        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees,
+        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees, state.lensCorrections,
         state.creativeWbTemp, state.creativeWbTint, state.balanceToFilmStock,
         state.localAdjustments,
         state.saturation, state.vibrance, state.gamutCompress) { previewTick++ }

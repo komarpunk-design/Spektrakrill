@@ -106,6 +106,7 @@ data class InputUiParams(
     val cropCenter: Pair<Float, Float> = 0.5f to 0.5f,
     val cropSize: Pair<Float, Float> = 0.1f to 0.1f,
     val straightenDegrees: Float = 0f,
+    val lensCorrections: LensCorrectionOptions = LensCorrectionOptions(),
 )
 
 @Immutable

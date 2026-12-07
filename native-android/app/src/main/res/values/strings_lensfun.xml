@@ -1,0 +1,9 @@
+<resources><string name="capture_lens_correction" translatable="false">Lensfun · дисторсия и виньетирование объектива</string>
+<string name="about_lensfun_notices" translatable="false">Lensfun · происхождение и исходники</string>
+<string name="about_lensfun_lgpl" translatable="false">Lensfun · LGPL-3.0</string>
+<string name="about_lensfun_database" translatable="false">Lensfun · база CC-BY-SA-3.0</string>
+<string name="about_lensfun_glib" translatable="false">GLib · LGPL-2.1</string>
+<string name="about_lensfun_iconv" translatable="false">libiconv · LGPL</string>
+<string name="about_lensfun_pcre" translatable="false">PCRE2 · BSD</string>
+<string name="about_lensfun_intl" translatable="false">proxy-libintl · LGPL</string>
+</resources>

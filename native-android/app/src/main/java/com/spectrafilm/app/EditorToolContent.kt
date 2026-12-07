@@ -147,6 +147,7 @@ internal fun ColumnScope.EditorToolContent(
     }
     when (tool) {
         Category.INPUT -> {
+            if(page==PhotoTool.LENS)LensCorrectionControls(state,sourceUri,isRawSource)
             if(page==PhotoTool.SPECTRUM)LabAdvancedSection(state,sourceUri,isRawSource,"spectrum")
             InputSection(state, onEditCrop = { toolVm.onAction(EditorToolAction.OpenCrop) }, part=when(page){
                 PhotoTool.INPUT_COLOR->InputPart.COLOR;PhotoTool.SPECTRUM->InputPart.SPECTRUM

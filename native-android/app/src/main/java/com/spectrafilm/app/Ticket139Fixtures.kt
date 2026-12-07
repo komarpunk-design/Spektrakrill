@@ -104,6 +104,12 @@ internal object Ticket139Fixtures {
         cropCenter = 0.43f to 0.57f
         cropSize = 0.62f to 0.38f
         straightenDegrees = -2.5f
+        lensCorrections = LensCorrectionOptions(
+            enabled = false, distortion = false, vignetting = false,
+            correctPhotos = true, autoCrop = false,
+            cameraId = "fixture camera", lensId = "fixture lens",
+            focal = 35.0, aperture = 4.0, distance = 2.0,
+        )
 
         rawWhiteBalance = WhiteBalance.CUSTOM
         rawTemperature = 4_875f

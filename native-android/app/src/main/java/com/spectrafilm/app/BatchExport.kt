@@ -354,6 +354,7 @@ private suspend fun exportBatchPhoto(
         rawHotPixels = state.rawHotPixels,
         rawChromaNoise = state.rawChromaNoise,
         straightenDegrees = state.straightenDegrees,
+            lensCorrections = state.lensCorrections,
     )
     timing.enter(ExportStage.EXIF)
     val srcExif = withContext(io) { readSourceExif(app, source.uri, keepGps = keepGps) }

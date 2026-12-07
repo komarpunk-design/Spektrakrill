@@ -195,6 +195,7 @@ internal object ProxyDiskCache {
             append("film=").append(request.filmBalance).append('\n')
             append("rot=").append(request.rotationDegrees).append('\n')
             append("edge=").append(request.maxEdge).append('\n')
+            append("lens=").append(request.lensCorrections.cacheIdentity()).append('\n')
             // #259 clean-up lines only when on: every pre-#259 proxy keeps its key.
             if (request.hotPixels) append("hot=1").append('\n')
             if (request.chromaNoise > 0f) {

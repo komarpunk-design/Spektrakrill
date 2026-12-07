@@ -338,6 +338,7 @@ private suspend fun renderFrame(
         rawHotPixels = state.rawHotPixels,
         rawChromaNoise = state.rawChromaNoise,
         straightenDegrees = state.straightenDegrees,
+            lensCorrections = state.lensCorrections,
     )
     val image = decodeSourceRequest(request, EXPORT_MAX_EDGE_PX, io).image
     var adjustments = state.localAdjustments

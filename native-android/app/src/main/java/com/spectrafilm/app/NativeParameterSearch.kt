@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 internal fun Modifier.nativeParameterTarget(path:String?):Modifier = if(path==null)this else parameterSearchTarget(path)
 internal data class NativeParameter(val path:String,val label:Int,val section:Int)
 internal val nativeParameters=listOf(
+    NativeParameter("input.lensCorrection", R.string.capture_lens_correction, Category.INPUT.labelRes),
     NativeParameter("camera.diffusion.active", R.string.editor_sim_camera_diffusion, Category.CAMERA_DIFFUSION.labelRes),
     NativeParameter("camera.diffusion.family", R.string.editor_diff_family, Category.CAMERA_DIFFUSION.labelRes),
     NativeParameter("camera.diffusion.strength", R.string.editor_diff_strength, Category.CAMERA_DIFFUSION.labelRes),

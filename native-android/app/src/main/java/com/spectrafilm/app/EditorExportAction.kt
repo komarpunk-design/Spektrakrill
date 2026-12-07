@@ -287,13 +287,17 @@ internal fun startEditorExport(
                     val restored = exportPrerenderKey?.let {
                         RenderPayloads.of(exportContext).get(it)
                     }
-                    val image = if (restored != null) null else {
+                    val decoded = if (restored != null) null else {
                         decodeSourceRequest(
                             exportDecodeRequest,
                             EXPORT_MAX_EDGE_PX,
                             dispatchers.io,
-                        ).image
+                        )
                     }
+                    // Still allow the requested export, but retry capture identification
+                    // next time instead of pinning a transient metadata failure in a cache.
+                    if (decoded?.opticsUncertain == true) exportCacheKey = null
+                    val image = decoded?.image
                     phDecode = System.currentTimeMillis() - tDecode0
                     if (exportFmt == ExportFormat.SCENE_LINEAR_TIFF) {
                         // Export the decoded scene-linear INPUT (before the film

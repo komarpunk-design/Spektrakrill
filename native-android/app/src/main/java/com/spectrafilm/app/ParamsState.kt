@@ -124,6 +124,7 @@ class ParamsState {
     var cropSize by inputGroup.field({ it.cropSize }) { copy(cropSize = it) }
     /** Free-angle straighten, degrees clockwise (decode-time, not an engine param; Straighten.kt). */
     var straightenDegrees by inputGroup.field({ it.straightenDegrees }) { copy(straightenDegrees = it) }
+    var lensCorrections by inputGroup.field({ it.lensCorrections }) { copy(lensCorrections = it) }
 
     // --- Import Raw ---
     var rawWhiteBalance by rawImportGroup.field({ it.rawWhiteBalance }) { copy(rawWhiteBalance = it) }

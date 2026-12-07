@@ -51,8 +51,8 @@ android {
         applicationId = "app.spektrafilm.lab"
         minSdk = 24
         targetSdk = 36
-        versionCode = 156
-        versionName = "9.86"
+        versionCode = 157
+        versionName = "9.87"
         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
         ndk { abiFilters += providers.gradleProperty("labAbis").getOrElse("arm64-v8a").split(",") }
     }
@@ -209,6 +209,7 @@ dependencies {
     implementation(project(":lib:libraw"))
     implementation(project(":lib:tiffwriter"))
     implementation(project(":lib:pngwriter"))
+    implementation(project(":lib:lensfun"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

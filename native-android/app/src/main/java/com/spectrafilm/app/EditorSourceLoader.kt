@@ -65,6 +65,7 @@ internal class EditorSourceLoader(
             rawHotPixels = state.rawHotPixels,
             rawChromaNoise = state.rawChromaNoise,
             straightenDegrees = state.straightenDegrees,
+            lensCorrections = state.lensCorrections,
         )
     }
 
@@ -97,6 +98,7 @@ internal class EditorSourceLoader(
                 hotPixels = decode.rawHotPixels,
                 chromaNoise = decode.rawChromaNoise,
                 straightenDegrees = decode.straightenDegrees,
+                lensCorrections = decode.lensCorrections,
             )
             // Begin publication authority in the same main-thread turn as the snapshot. An
             // older caller cannot resume later and reorder itself ahead of a newer UI state.

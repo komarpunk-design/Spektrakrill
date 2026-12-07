@@ -45,7 +45,7 @@ internal fun labPrintTrials(base:Float,step:Float):List<Float> {
             val made=mutableListOf<Pair<Float,Bitmap>>();var delivered=false
             try{
                 withContext(Dispatchers.Default){
-                    val request=SourceDecodeRequest(ctx.applicationContext,sourceUri,if(sourceUri==null)SourceKind.DEMO else if(isRaw)SourceKind.RAW else SourceKind.PHOTO,false,captured.rawImport.rawWhiteBalance,captured.rawImport.rawTemperature,captured.rawImport.rawTint,SourceRotation.NONE,captured.look.creativeWbTemp,captured.look.creativeWbTint,captured.look.balanceToFilmStock,captured.profiles.filmProfile)
+                    val request=SourceDecodeRequest(ctx.applicationContext,sourceUri,if(sourceUri==null)SourceKind.DEMO else if(isRaw)SourceKind.RAW else SourceKind.PHOTO,false,captured.rawImport.rawWhiteBalance,captured.rawImport.rawTemperature,captured.rawImport.rawTint,SourceRotation.NONE,captured.look.creativeWbTemp,captured.look.creativeWbTint,captured.look.balanceToFilmStock,captured.profiles.filmProfile,lensCorrections=captured.input.lensCorrections)
                     decodeSourceRequest(request,320,Dispatchers.IO).image.use{image->
                         SpektraEngine.fromAssets(ctx.assets).use{engine->
                             for(value in values){

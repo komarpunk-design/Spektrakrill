@@ -18,6 +18,7 @@
  */
 #include "pread_datastream.h"
 #include "raw_preview.h"
+#include "raw_capture_metadata.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -189,6 +190,8 @@ std::vector<uint8_t> makePreviewDng(const std::vector<uint8_t>& previewBytes,
         longEntry(50717, {65535}),
     }, &rawFields);
 
+    auto rational=[](uint16_t tag,uint32_t a,uint32_t b){Entry e{tag,5,1,{}};put32(e.payload,a);put32(e.payload,b);return e;};
+    const uint32_t opticalExif=writeIfd(out,{rational(33437,28,10),rational(37386,35,1),asciiEntry(42035,"Fixture Lens Maker"),asciiEntry(42036,"Fixture Lens 35mm")},nullptr);
     std::vector<std::pair<size_t, uint16_t>> mainFields;
     const uint32_t mainIfd = writeIfd(out, {
         longEntry(254, {1}),
@@ -205,6 +208,7 @@ std::vector<uint8_t> makePreviewDng(const std::vector<uint8_t>& previewBytes,
         longEntry(278, {64}),
         longEntry(279, {static_cast<uint32_t>(previewBytes.size())}),
         longEntry(330, {rawIfd}),
+        longEntry(34665, {opticalExif}),
         byteEntry(50706, {1, 4, 0, 0}),
         asciiEntry(50708, "Spektrafilm Preview Fixture"),
         srationalEntry(50721, {10000, 0, 0, 0, 10000, 0, 0, 0, 10000}),
@@ -472,6 +476,13 @@ void samples() {
 int main() {
     datastreamDifferential();
     identifyEquivalence();
+    for(int orientation=1;orientation<=8;orientation++){
+        TempFile file(makePreviewDng(fakeJpeg(3000,9),uint16_t(orientation)));
+        CHECK(::lseek(file.fd(),7,SEEK_SET)==7);
+        const auto info=spectrafilm::captureMetadataFd(file.fd());CHECK(info.has_value());
+        if(info){CHECK((*info)[0]=="Spektrafilm");CHECK((*info)[1].find("Preview")!=std::string::npos);CHECK((*info)[3]=="Fixture Lens 35mm");CHECK(std::abs(std::stod((*info)[4])-35)<1e-6);CHECK(std::abs(std::stod((*info)[5])-2.8)<1e-5);CHECK(std::stoi((*info)[6])==orientation);CHECK((*info)[7]=="sensor");}
+        CHECK(::lseek(file.fd(),0,SEEK_CUR)==7);
+    }
     selection();
     extraction();
     samples();

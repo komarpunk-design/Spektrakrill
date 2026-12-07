@@ -41,6 +41,7 @@ internal data class SkinSourceKey(
     val kind: String,
     val rotationDegrees: Int,
     val straightenDegrees: Float = 0f,
+    val lensCorrections: LensCorrectionOptions = LensCorrectionOptions(),
 )
 
 /** The field for one photo, or null [field] when the finder ran and found no person. */

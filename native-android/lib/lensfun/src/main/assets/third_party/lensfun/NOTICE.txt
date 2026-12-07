@@ -1,0 +1,33 @@
+Lensfun optical corrections — Spektrafilm 9.87
+
+Lensfun 0.3.4: https://github.com/lensfun/lensfun (LGPL-3.0).
+Original calibrated database revision bc5615d6278cb5fb75dd53e74015367453d5591d
+(1059 camera / 1578 lens profiles, 56 XML files): CC-BY-SA-3.0.
+Database contributors and per-profile attribution are retained in the XML assets.
+Schema conversion uses Lensfun's original public-domain database updater.
+Calibration XML values are not retuned by Spektrafilm.
+
+Original Lensfun math is compiled for Android arm64/API 24. GLib 2.84.2
+(LGPL-2.1-or-later), libiconv 1.18/libcharset (LGPL), PCRE2 10.46 (BSD),
+and proxy-libintl 33934de (LGPL-2.0-or-later) are linked statically inside
+liblensfun.so. libffi 3.5.2 is a build-time GLib configure dependency; it is
+not linked to the Lensfun/core GLib library. GLib gettext translations are
+disabled, using upstream proxy-libintl's STUB_ONLY configuration.
+Lensfun correction routines are original, fully enabled implementations.
+Full upstream license texts accompany this notice in the same asset directory.
+
+Spektrafilm additions: original C++/JNI bridge, strict unique EXIF matching,
+orientation-aware linear float32 RGB sampling, cancellable row-band processing,
+Android UI/metadata integration. Bilinear image resampling and host-state mapping
+are adaptations; distortion/vignetting model interpolation is original Lensfun.
+No automatic defishing, chromatic-aberration correction, perspective correction,
+or fabricated optical profiles are provided. Manual profile selection is allowed.
+Already processed/linear RAWs and JPEG/TIFF are opt-in to avoid double correction.
+
+Corresponding source: native-android/lib/lensfun/vendor contains all original
+source archives with sources.json SHA-256 pins; native-android/tools/lensfun
+contains a rebuild script and CMake configuration. The source archive accompanying
+the APK also includes this integration source and the shared-library build inputs.
+Lensfun is a separate shared library and can be rebuilt/replaced in an unsigned APK;
+re-sign that APK with your own key. No runtime integrity check prevents replacement.
+System NDK libc++ remains subject to Android NDK notices.

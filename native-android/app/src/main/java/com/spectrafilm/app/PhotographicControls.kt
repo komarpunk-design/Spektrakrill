@@ -43,7 +43,7 @@ internal val LocalPhotoExport=staticCompositionLocalOf{PhotoExportAction(false,{
 
 internal fun PhotoTool.bypassReason(s:ParamsState):String? {
     val negative=s.labString("workflow","normal")!="normal"
-    if(negative&&this in listOf(PhotoTool.EXPOSURE,PhotoTool.PREP,PhotoTool.LENS,PhotoTool.FILTER,PhotoTool.DEVELOP,PhotoTool.CHEMISTRY,PhotoTool.DIR,PhotoTool.GRAIN,PhotoTool.HALATION))
+    if(negative&&this in listOf(PhotoTool.EXPOSURE,PhotoTool.PREP,PhotoTool.FILTER,PhotoTool.DEVELOP,PhotoTool.CHEMISTRY,PhotoTool.DIR,PhotoTool.GRAIN,PhotoTool.HALATION))
         return "Сейчас конвертируется настоящий негатив: съёмочные эффекты и виртуальная проявка обходятся. Настройки сохраняются для обычной фотографии."
     if(negative&&this==PhotoTool.OUTPUT)return "Для настоящего негатива маршрут выбирается в Скан → Настоящий негатив. Этот выбор вывода относится к эмуляции плёнки."
     if(s.labScanFilm()&&this in listOf(PhotoTool.PAPER,PhotoTool.PAPER_BASE,PhotoTool.TEST_PRINT))

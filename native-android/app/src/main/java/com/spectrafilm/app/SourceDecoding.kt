@@ -45,6 +45,7 @@ internal data class SourceDecodeRequest(
     val rawChromaNoise: Float = 0f,
     /** Free-angle straighten, degrees clockwise, applied after [rotation]; see Straighten.kt. */
     val straightenDegrees: Float = 0f,
+    val lensCorrections: LensCorrectionOptions = LensCorrectionOptions(),
 )
 
 internal data class SourceDecodeResult(
@@ -53,6 +54,8 @@ internal data class SourceDecodeResult(
     /** The RAW OOM ladder returned a smaller decode than requested (#288: never persist it). */
     val memoryDegraded: Boolean = false,
     val rawFallback: RawFallbackInfo? = null,
+    /** A transient/missing capture-metadata result must not pin uncorrected pixels on disk. */
+    val opticsUncertain: Boolean = false,
 )
 
 /**
@@ -104,7 +107,8 @@ internal fun decodeIdentityOf(request: SourceDecodeRequest): String = with(reque
         (if (rawHotPixels) ";hot=1" else "") +
         (if (rawChromaNoise > 0f) ";cnr=${rawChromaNoise.toRawBits()}" else "") +
         // Likewise appended only when non-zero, so unstraightened identities are unchanged.
-        (if (straightenDegrees != 0f) ";str=${straightenDegrees.toRawBits()}" else "")
+        (if (straightenDegrees != 0f) ";str=${straightenDegrees.toRawBits()}" else "") +
+        ";lens=${lensCorrections.cacheIdentity()}"
 }
 
 /**
@@ -254,7 +258,10 @@ internal suspend fun decodeSourceRequest(
     }
     var ownedImage: LinearImage? = image
     try {
-        val based = if (applyExifBaseline) image.applyExif(exif, isCancelled) else image
+        val optical = if(uri!=null) LensCorrections.apply(request.context,uri,request.kind,request.lensCorrections,image,usedPlatformFallback,isCancelled) else LensCorrectedSource(image)
+        val corrected = optical.image
+        ownedImage = corrected
+        val based = if (applyExifBaseline) corrected.applyExif(exif, isCancelled) else corrected
         ownedImage = based
         val rotW = based.width
         val rotH = based.height
@@ -318,7 +325,7 @@ internal suspend fun decodeSourceRequest(
             )
             throw ExportSourceDegradedException(usedPlatformFallback, rotated.width, rotated.height)
         }
-        val decoded = SourceDecodeResult(rotated, usedPlatformFallback, rawMemoryDegraded.get(), rawFallback)
+        val decoded = SourceDecodeResult(rotated, usedPlatformFallback, rawMemoryDegraded.get(), rawFallback, !optical.cacheable)
         ownedImage = null
         decoded
     } catch (failure: Throwable) {
@@ -363,7 +370,7 @@ internal suspend fun decodeSourceRequestDiskCached(
             // pin the low-resolution proxy for every later open, so it is used but not kept.
             // A platform fallback is not a native RAW success either: retry LibRaw next time
             // and retain the current refusal reason rather than a cached generic DNG message.
-            if (key != null && rawProxyCanPersist(decoded.usedPlatformFallback, decoded.memoryDegraded)) {
+            if (key != null && !decoded.opticsUncertain && rawProxyCanPersist(decoded.usedPlatformFallback, decoded.memoryDegraded)) {
                 ProxyDiskCache.write(ctx, key, decoded.image, decoded.usedPlatformFallback)
             }
             decoded

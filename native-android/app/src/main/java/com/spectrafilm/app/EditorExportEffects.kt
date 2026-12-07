@@ -340,7 +340,15 @@ internal suspend fun CoroutineScope.runSpeculativePrerender(
     // PrerenderFlight). Any other cancellation of this effect cancels it as before.
     val flight = RenderPayloads.flight.launch(key, mayContinue = { currentRenderLoad(app).allowSpeculation }) {
         withContext(dispatchers.default) {
-            val image = decodeSourceRequest(request, EXPORT_MAX_EDGE_PX, dispatchers.io).image
+            val decoded = decodeSourceRequest(request, EXPORT_MAX_EDGE_PX, dispatchers.io)
+            if (decoded.opticsUncertain) {
+                // A failed metadata read may recover on the next import. Do not retain
+                // a speculative full-resolution payload with uncorrected pixels.
+                decoded.image.close()
+                Diag.w("pre-render skipped: optical capture data unavailable")
+                return@withContext false
+            }
+            val image = decoded.image
             // Ultra HDR's scene tap reads the decode, which an export served from
             // this payload will not have: take it now and store it alongside.
             var sceneTap: SceneLuma? = null

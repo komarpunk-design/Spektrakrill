@@ -1,0 +1,42 @@
+{
+  "abi": "arm64-v8a",
+  "api": 24,
+  "ndk": "Pkg.Desc = Android NDK\nPkg.Revision = 28.2.13676358\nPkg.BaseRevision = 28.2.13676358\nPkg.ReleaseName = r28c\n",
+  "compiler": "Android (13624864, +pgo, +bolt, +lto, +mlgo, based on r530567e) clang version 19.0.1 (https://android.googlesource.com/toolchain/llvm-project 97a699bf4812a18fb657c2779f5296a4ab2694d2)\nTarget: aarch64-unknown-linux-android24\nThread model: posix\nInstalledDir: /workspace/android-toolchain/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin\n",
+  "meson": "1.10.0",
+  "ninja": "1.13.0.git.kitware.jobserver-pipe-1",
+  "sources": [
+    {
+      "file": "lensfun-0.3.4.tar.gz",
+      "url": "https://github.com/lensfun/lensfun/archive/refs/tags/v0.3.4.tar.gz",
+      "sha256": "dafb39c08ef24a0e2abd00d05d7341b1bf1f0c38bfcd5a4c69cf5f0ecb6db112"
+    },
+    {
+      "file": "glib-2.84.2.tar.xz",
+      "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.2.tar.xz",
+      "sha256": "88e960dd937057407d61fcb3b45a860704b25923c37ae2478b85f2ecb5a4021f"
+    },
+    {
+      "file": "libiconv-1.18.tar.gz",
+      "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz",
+      "sha256": "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8"
+    },
+    {
+      "file": "libffi-3.5.2.tar.gz",
+      "url": "https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz",
+      "sha256": "f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc"
+    },
+    {
+      "file": "pcre2-10.46.tar.bz2",
+      "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.46/pcre2-10.46.tar.bz2",
+      "sha256": "15fbc5aba6beee0b17aecb04602ae39432393aba1ebd8e39b7cabf7db883299f"
+    },
+    {
+      "file": "proxy-libintl-33934de.tar.gz",
+      "url": "https://codeload.github.com/frida/proxy-libintl/tar.gz/33934de09af6a6627eb44e310a8079df009abdbb",
+      "sha256": "4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa"
+    }
+  ],
+  "library_sha256": "17c67e05985699da5e065cfab40d4756e7cb4fd8d27a0626b703a8f2eb231fbc",
+  "configuration": "Original Lensfun 0.3.4; GLib static release, NLS disabled; shared NDK STL; 16 KiB ELF pages; no fast-math; scalar ARM64 routines"
+}

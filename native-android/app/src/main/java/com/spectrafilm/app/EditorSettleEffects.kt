@@ -61,7 +61,7 @@ internal fun EditorSettleEffects(
     LaunchedEffect(snapshot, recipeKey, recipeReady, defaultsJson, rotation,
         recipeAccess,
         state.rawWhiteBalance, state.rawTemperature, state.rawTint,
-        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees,
+        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees, state.lensCorrections,
         state.creativeWbTemp, state.creativeWbTint, state.balanceToFilmStock,
         state.localAdjustments,
         state.saturation, state.vibrance, state.gamutCompress) {
@@ -104,7 +104,7 @@ internal fun EditorSettleEffects(
     // undid more than the user did.
     LaunchedEffect(snapshot, recipeKey, recipeReady, rotation,
         state.rawWhiteBalance, state.rawTemperature, state.rawTint,
-        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees,
+        state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees, state.lensCorrections,
         state.creativeWbTemp, state.creativeWbTint, state.balanceToFilmStock,
         state.localAdjustments,
         state.saturation, state.vibrance, state.gamutCompress) {

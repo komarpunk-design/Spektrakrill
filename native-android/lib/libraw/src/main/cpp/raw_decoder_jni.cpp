@@ -22,6 +22,7 @@
 #include "raw_decoder.h"
 #include "raw_decoder_jni_safety.h"
 #include "raw_preview.h"
+#include "raw_capture_metadata.h"
 #include "raw_result_publication.h"
 
 #ifdef __ANDROID__
@@ -772,4 +773,17 @@ JNI(jbyteArray, nativeExtractPreview)(JNIEnv* env, jobject, jint fd,
     env->SetByteArrayRegion(array, 0, length,
                             reinterpret_cast<const jbyte*>(preview.jpeg.data()));
     return array;
+}
+
+// Metadata-only optical identification. The stream duplicates fd and uses pread;
+// it neither consumes the caller's file offset nor unpacks the sensor raster.
+JNI(jobjectArray, captureMetadata)(JNIEnv* env, jobject, jint fd) {
+    try {
+        const auto metadata=spectrafilm::captureMetadataFd(fd);if(!metadata)return nullptr;
+        const auto& values=*metadata;
+        auto cls=env->FindClass("java/lang/String");if(!cls)return nullptr;
+        auto result=env->NewObjectArray(8,cls,nullptr);env->DeleteLocalRef(cls);if(!result)return nullptr;
+        for(int i=0;i<8;i++){auto value=env->NewStringUTF(values[i].c_str());if(!value)return nullptr;env->SetObjectArrayElement(result,i,value);env->DeleteLocalRef(value);if(env->ExceptionCheck())return nullptr;}
+        return result;
+    } catch (const std::exception&) { return nullptr; }
 }

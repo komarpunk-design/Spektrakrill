@@ -112,7 +112,7 @@ internal fun PhotoTool.nativePaths():List<String> = when(this) {
     PhotoTool.PAPER_BASE,PhotoTool.TEST_PRINT,PhotoTool.NEGATIVE,PhotoTool.FILE -> emptyList()
     PhotoTool.OUTPUT -> listOf("output.scanFilm")
     PhotoTool.SCAN -> listOf("scanner.lensBlur","scanner.unsharpMask")
-    PhotoTool.LENS -> listOf("camera.lensBlurUm","camera.diffusion","input.filterUv","input.filterIr")
+    PhotoTool.LENS -> listOf("input.lensCorrection","camera.lensBlurUm","camera.diffusion","input.filterUv","input.filterIr")
     PhotoTool.INPUT_COLOR -> listOf("input.inputColorSpace","input.inputCctfDecoding","output.inputGamutCompress")
     PhotoTool.SPECTRUM -> listOf("input.spectralUpsampling","input.adaptationWindow","input.adaptationSurface","input.spectralGaussianBlur")
     PhotoTool.DEVELOP -> listOf("experimental.filmGammaFactor")

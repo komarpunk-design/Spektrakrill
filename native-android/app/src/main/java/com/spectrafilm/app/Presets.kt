@@ -140,6 +140,7 @@ object Presets {
      * and must bring framing back exactly.
      */
     internal fun decodeLook(o: JSONObject, into: ParamsState) {
+        val captureOptics=into.lensCorrections
         val look = JSONObject(o.toString())
         look.remove("masks")
         look.optJSONObject("input")?.apply {
@@ -147,8 +148,10 @@ object Presets {
             remove("cropCenter")
             remove("cropSize")
             remove("straighten")
+            remove("lensCorrection")
         }
         fromJson(look, into)
+        into.lensCorrections=captureOptics
     }
 
     /**
@@ -382,6 +385,7 @@ object Presets {
             pair("cropCenter", s.cropCenter)
             pair("cropSize", s.cropSize)
             put("straighten", s.straightenDegrees.toDouble())
+            put("lensCorrection",s.lensCorrections.toJson())
         })
 
         put("raw", JSONObject().apply {
@@ -605,6 +609,10 @@ object Presets {
     }
 
     private fun applyJson(o: JSONObject, s: ParamsState) {
+        val optics=o.optJSONObject("input")?.let{ if(it.has("lensCorrection"))LensCorrectionOptions.fromJson(it.getJSONObject("lensCorrection")) else null }
+        if(optics!=null)s.lensCorrections=optics
+        else if(o.has("schema")&&o.has("filmProfile"))s.lensCorrections=LensCorrectionOptions(enabled=false)
+
         if(o.has("negativeWorkspace")) {
             s.negativeWorkspaceJson = validateNegativeWorkspace(o.getJSONObject("negativeWorkspace"), o.optJSONObject("spektrafilmLab") ?: JSONObject()).toString()
         } else if(o.has("schema") && o.has("filmProfile")) s.negativeWorkspaceJson = ""

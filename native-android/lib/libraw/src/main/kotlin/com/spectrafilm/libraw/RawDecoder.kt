@@ -198,6 +198,9 @@ class LinearResult private constructor(
 }
 
 object RawDecoder {
+    /** Metadata-only LibRaw open: no unpack/demosaic or full RAW buffer copy. */
+    external fun captureMetadata(fd: Int): Array<String>?
+
 
     /**
      * Decode settings.

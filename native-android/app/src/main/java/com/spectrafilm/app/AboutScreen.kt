@@ -73,6 +73,13 @@ private data class LegalDocument(
 )
 
 private val bundledLegalDocuments = listOf(
+    LegalDocument(R.string.about_lensfun_notices, "third_party/lensfun/NOTICE.txt"),
+    LegalDocument(R.string.about_lensfun_lgpl, "third_party/lensfun/Lensfun-LGPL-3.0.txt"),
+    LegalDocument(R.string.about_lensfun_database, "third_party/lensfun/CC-BY-SA-3.0.txt"),
+    LegalDocument(R.string.about_lensfun_glib, "third_party/lensfun/GLib-LGPL-2.1.txt"),
+    LegalDocument(R.string.about_lensfun_iconv, "third_party/lensfun/libiconv-LGPL.txt"),
+    LegalDocument(R.string.about_lensfun_pcre, "third_party/lensfun/PCRE2-LICENCE.md"),
+    LegalDocument(R.string.about_lensfun_intl, "third_party/lensfun/proxy-libintl-COPYING.txt"),
     LegalDocument(R.string.screen_about_doc_app_gpl, PROJECT_GPL_ASSET),
     LegalDocument(R.string.screen_about_doc_app_notices, PROJECT_NOTICE_ASSET),
     LegalDocument(R.string.screen_about_doc_libraw_copyright, LIBRAW_COPYRIGHT_ASSET),
