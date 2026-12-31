@@ -1,0 +1,46 @@
+name: Isolated Sigma 23 test APK
+on:
+  push:
+    branches: [build/sigma23-android-test]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: native-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools ndk;28.2.13676358 cmake;3.22.1 build-tools;36.0.0 platforms;android-37.0 platforms;android-36
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Isolate public debug build from installed Lab app
+        run: |
+          sed -i 's/applicationId = "app.spektrafilm.lab"/applicationId = "app.spektrafilm.lab.sigma23"/;s/versionCode = 158/versionCode = 159/;s/versionName = "9.88"/versionName = "9.89-sigma23"/' app/build.gradle.kts
+          sed -i 's|android:label="@string/app_name"|android:label="SpektraFilm Sigma 23"|' app/src/main/AndroidManifest.xml
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=3 :app:assembleDebug -PlabAbis=arm64-v8a --stacktrace
+      - name: Verify APK, certificate, identity and RAF code
+        run: |
+          apk=SpektraFilm-Sigma23-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > manifest.txt
+          grep -F "package: name='app.spektrafilm.lab.sigma23' versionCode='159'" manifest.txt
+          unzip -p "$apk" 'classes*.dex' > /tmp/app-dex
+          grep -aFq 'raf:fuji-x:sigma-23-dc-dn' /tmp/app-dex
+          grep -aFq 'Lcom/spectrafilm/app/FujiSigma23;' /tmp/app-dex
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpektraFilm-Sigma23-arm64
+          path: native-android/SpektraFilm-Sigma23-arm64.apk
+          if-no-files-found: error
