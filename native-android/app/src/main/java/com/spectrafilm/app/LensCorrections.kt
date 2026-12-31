@@ -16,7 +16,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
 internal data class LensCapture(val make:String="",val model:String="",val lensMake:String="",val lensModel:String="",val focal:Double=0.0,val aperture:Double=0.0,val distance:Double=0.0,val orientation:Int=1,val processedRaw:Boolean=false)
-internal data class LensCorrectionInfo(val capture:LensCapture=LensCapture(),val match:JSONObject=JSONObject(),val message:String="",val appliedDistortion:Boolean=false,val appliedVignetting:Boolean=false)
+internal data class LensCorrectionInfo(val capture:LensCapture=LensCapture(),val match:JSONObject=JSONObject(),val message:String="",val appliedDistortion:Boolean=false,val appliedVignetting:Boolean=false,val embedded:FujiSigma23?=null)
 internal data class LensCorrectedSource(val image:LinearImage,val cacheable:Boolean=true)
 internal object LensCorrections {
  const val DATABASE_REVISION="bc5615d6278cb5fb75dd53e74015367453d5591d"
@@ -57,6 +57,23 @@ internal object LensCorrections {
   if(!raw&&!options.correctPhotos)return LensCorrectionInfo(message="Автокоррекция включена для RAW. JPEG/TIFF могли быть уже исправлены камерой.")
   val capture=readCapture(ctx,uri,raw)
   if(raw&&capture.processedRaw&&!options.correctPhotos)return LensCorrectionInfo(capture,JSONObject().put("status","processed-raw"),"Линейный или уменьшенный RAW мог быть исправлен ранее. Автокоррекция пропущена; её можно разрешить для готовых изображений.")
+  if (raw && FujiSigma23.eligible(capture, options)) {
+   val match = JSONObject().put("cameraId", FujiSigma23.CAMERA)
+       .put("lensId", FujiSigma23.ID).put("lensName", FujiSigma23.LABEL)
+   val profile = try {
+    ctx.contentResolver.openFileDescriptor(uri, "r")?.let { fd ->
+     android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { FujiSigma23.read(it.channel) }
+    }
+   } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
+   if (profile == null) return LensCorrectionInfo(capture, match.put("status","raf-unavailable"),
+       "В RAF нет доступных таблиц коррекции Sigma. Снимок оставлен без коррекции.")
+   val features = profile.features(options)
+   val message = if (features.isEmpty()) "Нет данных для выбранных исправлений"
+       else "Калибровка из RAF: " + features.joinToString()
+   return LensCorrectionInfo(capture, match.put("status","embedded"), message, embedded=profile)
+  }
+  if (options.lensId == FujiSigma23.ID) return LensCorrectionInfo(capture,
+      JSONObject().put("status","lens-mismatch"), "Нужен исходный RAF с X-S10 и Sigma 23mm F1.4 DC DN.")
   return try {
    val match=JSONObject(Lensfun.resolve(database(ctx),capture.make,capture.model,capture.lensMake,capture.lensModel,options.cameraId,options.lensId))
    val message=when(match.optString("status")){
@@ -72,7 +89,9 @@ internal object LensCorrections {
  }
  fun catalog(ctx:Context,cameraId:String?=null):List<Pair<String,String>> {
   val a=JSONArray(if(cameraId==null)Lensfun.cameras(database(ctx))else Lensfun.lenses(database(ctx),cameraId))
-  return (0 until a.length()).map{a.getJSONObject(it).let{j->j.getString("id") to j.getString("label")}}
+  val entries = (0 until a.length()).map{a.getJSONObject(it).let{j->j.getString("id") to j.getString("label")}}
+  return if (cameraId != null && FujiSigma23.supportsCamera(cameraId))
+      entries + (FujiSigma23.ID to FujiSigma23.LABEL) else entries
  }
  /** Consumes input only when producing a replacement; caller still owns it on preparation failure. */
  fun apply(ctx:Context,uri:Uri,kind:SourceKind,options:LensCorrectionOptions,input:LinearImage,platformFallback:Boolean,isCancelled:()->Boolean):LensCorrectedSource {
@@ -81,6 +100,36 @@ internal object LensCorrections {
    return LensCorrectedSource(input)
   }
   val info=describe(ctx,uri,kind==SourceKind.RAW,options)
+  info.embedded?.let { profile ->
+   if (profile.features(options).isEmpty()) {
+    report(uri,options,info)
+    return LensCorrectedSource(input)
+   }
+   val (buf, owner) = allocRotBuf(checkedRotationBytes(input.width,input.height)/4)
+   val result = if (owner == null) LinearImage(buf,input.width,input.height,input.colorSpace)
+       else LinearImage.fromDataLease(buf,input.width,input.height,input.colorSpace,owner)
+   try {
+    input.acquireDataLease().use { source ->
+     result.acquireDataLease().use { dest ->
+      profile.render(input.checkedRotationSourceWindow(source.data).asFloatBuffer(),
+          result.checkedRotationSourceWindow(dest.data).asFloatBuffer(),input.width,input.height,options) {
+       if (isCancelled()) throw CancellationException("RAF correction cancelled")
+      }
+     }
+    }
+    report(uri,options,info.copy(embedded=null, appliedDistortion=profile.geometry(options),
+        appliedVignetting=profile.shading(options)))
+    input.close()
+    return LensCorrectedSource(result)
+   } catch (failure: Throwable) {
+    result.close()
+    throw failure
+   }
+  }
+  if (info.match.optString("status") == "raf-unavailable") {
+   report(uri,options,info)
+   return LensCorrectedSource(input,false)
+  }
   if(info.match.optString("status")!="matched"){report(uri,options,info);return LensCorrectedSource(input,info.match.optString("status")=="processed-raw"||(info.match.optString("status").isNotBlank()&&info.capture.make.isNotBlank()&&info.capture.model.isNotBlank()&&info.capture.lensModel.isNotBlank()))}
   val capture=info.capture;val min=info.match.optDouble("minFocal",0.0);val max=info.match.optDouble("maxFocal",0.0)
   val focal=options.focal.takeIf{it>0}?:capture.focal.takeIf{it>0}?:min.takeIf{it>0&&kotlin.math.abs(it-max)<.001}?:0.0
@@ -105,7 +154,7 @@ internal object LensCorrections {
    checkCancelled()
    val messages=buildList{
     if(distort)add("Дисторсия исправлена")else if(options.distortion)add("Нет калибровки дисторсии для этих параметров")
-    if(vignette)add("Виньетирование исправлено")else if(options.vignetting)add(if(aperture<=0)"Нет диафрагмы: виньетирование пропущено"else"Нет калибровки виньетирования для этих параметров")
+    if(vignette)add("Виньетирование исправлено")else if(options.vignetting)add(if(aperture<=0)"Нет диафрагмы: виньетирование пропущено" else "Нет калибровки виньетирования для этих параметров")
    }
    report(uri,options,info.copy(message=messages.joinToString(". "),appliedDistortion=distort,appliedVignetting=vignette))
    val cacheable=!(options.vignetting&&aperture<=0)

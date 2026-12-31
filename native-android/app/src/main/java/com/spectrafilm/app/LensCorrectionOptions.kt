@@ -23,6 +23,7 @@ data class LensCorrectionOptions(
  internal fun appliesTo(kind:SourceKind,platformFallback:Boolean=false)=enabled&&(distortion||vignetting)&&kind!=SourceKind.DEMO&&!platformFallback&&(kind==SourceKind.RAW||correctPhotos)
  /** Length-delimited, platform-free identity used by all source/render caches. */
  fun cacheIdentity()=buildString {
+  if (enabled) append("raf1:")
   append(if(enabled)'1' else '0');append(if(distortion)'1' else '0');append(if(vignetting)'1' else '0');append(if(correctPhotos)'1' else '0');append(if(autoCrop)'1' else '0')
   append(':').append(cameraId.length).append(':').append(cameraId)
   append(':').append(lensId.length).append(':').append(lensId)

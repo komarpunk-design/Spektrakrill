@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
   val lens=match?.optString("lensName").orEmpty().ifBlank{info?.capture?.lensModel.orEmpty()}
   if(camera.isNotBlank())Text(camera,style=MaterialTheme.typography.bodyMedium)
   if(lens.isNotBlank())Text(lens,style=MaterialTheme.typography.bodyMedium)
+  if (match?.optString("lensId") == FujiSigma23.ID) LabNote("Встроенные данные RAF. Дисторсия также включает коррекцию поперечных ХА при наличии таблицы.")
   SwitchRow("Дисторсия",options.distortion,{s.lensCorrections=options.copy(distortion=it)},"Корректирует геометрию по измеренному профилю; исходная проекция сохраняется.")
   SwitchRow("Виньетирование",options.vignetting,{s.lensCorrections=options.copy(vignetting=it)},"Компенсирует затемнение краёв с учётом фокусного расстояния и диафрагмы.")
   TextButton(onClick={manual=!manual}){Text(if(manual)"Свернуть данные объектива"else"Уточнить профиль и данные")}

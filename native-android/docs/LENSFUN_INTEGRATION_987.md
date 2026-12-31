@@ -82,3 +82,29 @@ EXIF accuracy determine the correction. Already applied camera correction cannot
 always be detected. The bounded metadata-only native path accepts regular seekable
 files up to 64 MiB; EXIF/manual selection can still work outside it. TCA,
 perspective correction and automatic defishing are outside this integration.
+
+## Fujifilm X-S10 with Sigma 23mm F1.4 DC DN Contemporary (X mount)
+
+The camera-specific manual picker also exposes a RAF entry. The automatic
+path recognizes `SIGMA 23mm F1.4 DC DN | Contemporary 023` at 23 mm.
+The name is present in [Sigma's X-S10 sample JPEG](https://www.sigma-global.com/en/download/zine/c-gallery/c023_23_14_gallery/23_14_dcdn_c023_Xmt_sample%20image_Meg%20Loeks_17.jpg).
+That image confirms the EXIF spelling only. See also
+[Sigma's X-mount announcement](https://www.sigma-global.com/en/news/2023/09/01/21551/).
+
+There is no static Lensfun calibration in this change. The existing source
+correction stage reads the original RAF's little-endian raw IFD, bounded to
+the first 4096 bytes of the raw segment. It handles the nine-knot X-Trans IV
+layout. Tag 0xf00b supplies radial magnification in percent, 0xf00f the red
+and blue offsets relative to green, and 0xf010 the percent light falloff.
+The geometry switch includes lateral CA. Gains use the source radius.
+Only valid, nontrivial curves are applied. No values are borrowed from other
+lenses or saved in recipes. A missing table, inaccessible file, rendered photo
+or embedded preview cannot activate this path. Existing Lensfun processing is
+mutually exclusive with it. The manual entry also requires compatible metadata.
+
+Format references: [ExifTool Fujifilm RAF tags](https://exiftool.org/TagNames/FujiFilm.html),
+darktable contributors' [EXIF reader](https://github.com/darktable-org/darktable/blob/master/src/common/exif.cc)
+and [lens module](https://github.com/darktable-org/darktable/blob/master/src/iop/lens.cc).
+The Kotlin implementation is GPL-3.0-only. Tests use synthetic arithmetic
+fixtures. The actual per-shot correction tables on a Sigma X-S10 RAF still
+need on-camera validation. Distribution requires a new native Android build.
